@@ -1,0 +1,52 @@
+// Token 4 - Hand for collecting items (YELLOW) - v1 ORIGINAL (the favourite version).
+// Wrist pillar, hand exactly as in hand.glb: no fingertip extensions.
+// Shape: the grabbing hand from hand.glb, palm down, as if reaching for an item.
+// The lowest fingertips, the thumb tip and the wrist touch the disk; the palm arches above it.
+// No rim (not a turning token).
+//
+// hand_source.stl is hand.glb converted with tools/glb_to_stl.ps1
+// (seam vertices welded, open wrist end capped -> closed solid that OpenSCAD can combine).
+include <tokens_common.scad>
+
+hand_scale = 1.9;              // source is ~21.6 x 14.4 units -> ~41 x 27 mm on the 60 mm disk
+hand_drehung = 0;              // turn the hand on the disk (degrees)
+
+// Measured on hand_source.stl (source units):
+src_mitte    = [0.49, 14.23];  // centre of the footprint (x, y)
+src_boden    = -4.27;          // lowest point = thumb / finger tips
+einsinken    = 0.25;           // tips sink this far into the disk -> small flat contact pads (~0.5 mm)
+wrist_y      = [3.4, 5.6];     // wrist end of the hand (y range) that becomes the stand
+
+module hand_src() import("hand_source.stl", convexity = 10);
+
+// Slice of the wrist, used to build the stand under it.
+module wrist_slice() {
+    intersection() {
+        hand_src();
+        translate([-20, wrist_y[0] - 1, -20]) cube([40, wrist_y[1] - wrist_y[0] + 1, 40]);
+    }
+}
+
+// Hand in source units, contact plane at z = 0, everything below cut off.
+module hand_on_plane() {
+    intersection() {
+        translate([-15, -15, 0]) cube([30, 30, 20]);
+        translate([-src_mitte[0], -src_mitte[1], -(src_boden + einsinken)])
+            union() {
+                hand_src();
+                // Forearm stand: the wrist continues straight down to the disk.
+                hull() {
+                    wrist_slice();
+                    translate([0, 0, -10]) wrist_slice();
+                }
+            }
+    }
+}
+
+module hand3d() {
+    rotate(hand_drehung) scale(hand_scale) hand_on_plane();
+}
+
+token(GELB, gezahnt = false) {
+    hand3d();
+}

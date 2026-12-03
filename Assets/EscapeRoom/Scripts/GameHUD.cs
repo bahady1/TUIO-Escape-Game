@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using UnityEngine;
 using UnityEngine.UI;
 #if ENABLE_INPUT_SYSTEM
@@ -9,11 +8,14 @@ using UnityEngine.InputSystem;
 namespace EscapeRoom
 {
     /// <summary>
-    /// Bottom edge of the table: room / wall indicators, the 15-minute countdown and a one-line hint.
-    /// Also splits the screen: left half = left room camera, right half = right room camera.
+    /// Minimal interface on top of the full-screen bird's-eye view:
+    ///   - a small 15-minute timer at the bottom centre
+    ///   - NO hint text while playing: a hint card appears only while the HINT token is on the table
+    ///     (next to the token; every time it is placed, the next hint is shown)
+    ///   - end banners (TIME'S UP / YOU ESCAPED)
     /// The UI is created at runtime, so nothing has to be wired by hand.
     ///
-    /// From other scripts:  GameHUD.Instance.ShowHint("...");  GameHUD.Instance.Win();
+    /// From other scripts:  GameHUD.Instance.Win();  GameHUD.Instance.TimeUp += ...;
     /// </summary>
     [DefaultExecutionOrder(-50)]
     public class GameHUD : MonoBehaviour
@@ -23,32 +25,41 @@ namespace EscapeRoom
 
         public static GameHUD Instance { get; private set; }
 
-        [Header("Rooms (left / right half of the table)")]
-        public WallViewController leftRoom;
-        public WallViewController rightRoom;
+        [Header("Camera (one bird's-eye view, full screen)")]
+        public BirdViewController birdView;
 
         [Header("Timer")]
         public float timeLimitMinutes = 15f;
-        [Tooltip("Off when an IntroDialogue starts the game after the story.")]
+        [Tooltip("Off when the intro / tutorial starts the game.")]
         public bool startTimerOnPlay = true;
         [Tooltip("Below this many seconds the timer turns red and pulses.")]
         public float warningSeconds = 60f;
+        public bool showTimer = true;
 
-        [Header("Hints (one line each)")]
-        [TextArea(1, 2)] public string startMessage = "Turn object 1 to look around the lab, object 2 for the server room.";
-        [TextArea(1, 2)] public string[] hints =
+        [Header("Hints (only shown while the hint token is on the table)")]
+        [Tooltip("Off = no hints at all: the hint token and the H key do nothing (set by the chosen story).")]
+        public bool hintsEnabled = true;
+        [Tooltip("Overridden at start by StreamingAssets/tokens.json (\"hint\").")]
+        public int hintTokenId = 20;
+        [TextArea(1, 3)] public string[] hints =
         {
-            "The 3D printer was the last thing anyone used in the lab.",
-            "Posters are not only decoration - look closely.",
-            "The server room door needs a code. The lab knows it.",
-            "Count what you see, not what you expect.",
+            "The switchbox in the server room controls the power. The lab has the clue.",
+            "Zoom in with the ring to read the old circuit poster in the lab.",
+            "Zoom in, then put the hand token right in front of the switchbox to open it.",
+            "Slide each knob up or down with your finger - up, middle or down.",
         };
-        [Tooltip("Press H to show the next hint (testing / game master).")]
-        public bool hintHotkey = true;
+        [Header("End texts (set by the chosen story)")]
+        public string winMessage = "YOU ESCAPED!";
+        public string timeUpMessage = "TIME'S UP!";
 
-        [Header("Bottom bar (pixels at 2560x1440)")]
-        public float barHeight = 84f;
-        public Color barColor = new(0.05f, 0.06f, 0.08f, 1f);
+        [Tooltip("H shows the next hint in the middle of the table for a few seconds (game master).")]
+        public bool hintHotkey = true;
+        public float hotkeyHintSeconds = 6f;
+
+        [Header("Look")]
+        [Tooltip("Hide the mouse pointer on the table (the table emulates a mouse for touches).")]
+        public bool hideCursor = true;
+        public Color panelColor = new(0.04f, 0.05f, 0.07f, 0.88f);
         public Color accentColor = new(0.25f, 0.85f, 1f, 1f);
         public Color warningColor = new(1f, 0.3f, 0.25f, 1f);
 
@@ -57,23 +68,22 @@ namespace EscapeRoom
 
         public float RemainingSeconds { get; private set; }
         public bool IsRunning { get; private set; }
-        /// <summary>False while the intro dialogue is shown; tangibles are ignored until then.</summary>
+        /// <summary>True once the game (and timer) has started.</summary>
         public bool GameStarted { get; private set; }
+        /// <summary>True when the tokens may move / zoom the camera (tutorial or game).</summary>
+        public bool ControlsEnabled { get; private set; }
         public bool IsFinished { get; private set; }
         public int HintsUsed { get; private set; }
 
         Font _font;
-        Text _timerText, _hintText, _leftLabel, _rightLabel, _bannerText;
+        Canvas _canvas;
+        Text _timerText, _hintText, _bannerText;
+        RectTransform _timerBox, _hintCard;
         GameObject _banner;
         int _nextHint;
-        Coroutine _hintFade;
-
-        /// <summary>Viewport of the left (true) or right (false) room for a given bar height.</summary>
-        public static Rect ViewportFor(bool left, float barHeightPx)
-        {
-            float b = Mathf.Clamp01(barHeightPx / ReferenceHeight);
-            return new Rect(left ? 0f : 0.5f, b, 0.5f, 1f - b);
-        }
+        bool _hintTokenOnTable;
+        float _hotkeyHintUntil = -1f;
+        TangibleInput _input;
 
         void Awake()
         {
@@ -82,22 +92,20 @@ namespace EscapeRoom
             _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             BuildUI();
             ApplyViewports();
+            if (hideCursor) Cursor.visible = false;
+        }
+
+        void OnApplicationFocus(bool focused)
+        {
+            // Windows shows the cursor again after switching windows - hide it whenever the game is in front.
+            if (focused && hideCursor) Cursor.visible = false;
         }
 
         void Start()
         {
+            _input = TangibleInput.Instance != null ? TangibleInput.Instance : FindAnyObjectByType<TangibleInput>();
             if (startTimerOnPlay) BeginGame();
             UpdateTimerText();
-            UpdateRoomLabels();
-        }
-
-        /// <summary>Starts the game: tangibles become active, the timer starts and the first hint line appears.</summary>
-        public void BeginGame()
-        {
-            if (GameStarted) return;
-            GameStarted = true;
-            ShowHint(startMessage, false);
-            StartTimer();
         }
 
         void OnDestroy()
@@ -107,8 +115,19 @@ namespace EscapeRoom
 
         public void ApplyViewports()
         {
-            if (leftRoom != null && leftRoom.viewCamera != null) leftRoom.viewCamera.rect = ViewportFor(true, barHeight);
-            if (rightRoom != null && rightRoom.viewCamera != null) rightRoom.viewCamera.rect = ViewportFor(false, barHeight);
+            if (birdView != null && birdView.viewCamera != null) birdView.viewCamera.rect = new Rect(0f, 0f, 1f, 1f);
+        }
+
+        /// <summary>Lets the tokens move the camera (used by the tutorial before the timer starts).</summary>
+        public void EnableControls() => ControlsEnabled = true;
+
+        /// <summary>Starts the game: controls on, timer running.</summary>
+        public void BeginGame()
+        {
+            if (GameStarted) return;
+            GameStarted = true;
+            ControlsEnabled = true;
+            StartTimer();
         }
 
         // ------------------------------------------------------------------ timer
@@ -117,6 +136,7 @@ namespace EscapeRoom
         {
             if (IsFinished) return;
             GameStarted = true;
+            ControlsEnabled = true;
             IsRunning = true;
         }
 
@@ -137,13 +157,15 @@ namespace EscapeRoom
         }
 
         /// <summary>Call when the players solved the room.</summary>
-        public void Win(string message = "YOU ESCAPED!")
+        public void Win(string message = null)
         {
             if (IsFinished) return;
+            message ??= winMessage;
             IsRunning = false;
             IsFinished = true;
             float used = timeLimitMinutes * 60f - RemainingSeconds;
-            ShowBanner($"{message}\n<size=48>Time: {Format(used)}   Hints used: {HintsUsed}</size>", accentColor);
+            ShowBanner(hintsEnabled ? $"{message}\n<size=48>Time: {Format(used)}   Hints used: {HintsUsed}</size>"
+                                    : $"{message}\n<size=48>Time: {Format(used)}</size>", accentColor);
         }
 
         void Update()
@@ -156,24 +178,29 @@ namespace EscapeRoom
                     RemainingSeconds = 0f;
                     IsRunning = false;
                     IsFinished = true;
-                    ShowBanner("TIME'S UP!", warningColor);
-                    ShowHint("The lab is locked down. Ask the game master to try again.", false);
+                    ShowBanner(timeUpMessage, warningColor);
                     TimeUp?.Invoke();
                 }
             }
             UpdateTimerText();
-            UpdateRoomLabels();
+            UpdateHintToken();
 
 #if ENABLE_INPUT_SYSTEM
-            if (hintHotkey && Keyboard.current != null && Keyboard.current.hKey.wasPressedThisFrame) ShowNextHint();
+            bool hKey = Keyboard.current != null && Keyboard.current.hKey.wasPressedThisFrame;
 #else
-            if (hintHotkey && Input.GetKeyDown(KeyCode.H)) ShowNextHint();
+            bool hKey = Input.GetKeyDown(KeyCode.H);
 #endif
+            if (hintsEnabled && hintHotkey && hKey && GameStarted)
+            {
+                ShowNextHint(new Vector2(Screen.width * 0.5f, Screen.height * 0.5f));
+                _hotkeyHintUntil = Time.unscaledTime + hotkeyHintSeconds;
+            }
         }
 
         void UpdateTimerText()
         {
             if (_timerText == null) return;
+            _timerBox.gameObject.SetActive(showTimer && GameStarted);
             _timerText.text = Format(RemainingSeconds);
             bool warn = RemainingSeconds <= warningSeconds;
             _timerText.color = warn
@@ -187,56 +214,61 @@ namespace EscapeRoom
             return $"{s / 60:00}:{s % 60:00}";
         }
 
-        // ------------------------------------------------------------------ hints
+        // ------------------------------------------------------------------ hints (hint token)
 
-        /// <summary>Show a one-line hint at the bottom of the table.</summary>
-        public void ShowHint(string text, bool countAsHint = true)
+        void UpdateHintToken()
         {
-            if (_hintText == null) return;
+            bool onTable = hintsEnabled && GameStarted && !IsFinished && _input != null && _input.TryGetScreenPosition(hintTokenId, out var pos);
+            if (onTable)
+            {
+                _input.TryGetScreenPosition(hintTokenId, out pos);
+                if (!_hintTokenOnTable) ShowNextHint(pos);   // placed: next hint
+                PlaceCard(pos);
+                _hotkeyHintUntil = -1f;
+            }
+            else if (_hintTokenOnTable || (_hotkeyHintUntil > 0f && Time.unscaledTime > _hotkeyHintUntil))
+            {
+                ClearHint();
+                _hotkeyHintUntil = -1f;
+            }
+            _hintTokenOnTable = onTable;
+        }
+
+        /// <summary>Shows a hint card at a screen position (next to the hint token).</summary>
+        public void ShowHint(string text, bool countAsHint = true, Vector2? screenPos = null)
+        {
+            if (_hintCard == null || string.IsNullOrEmpty(text)) return;
             if (countAsHint) HintsUsed++;
-            _hintText.text = string.IsNullOrEmpty(text) ? "" : $"<color=#{ColorUtility.ToHtmlStringRGB(accentColor)}>HINT</color>   {text}";
-            if (_hintFade != null) StopCoroutine(_hintFade);
-            _hintFade = StartCoroutine(FadeIn(_hintText));
+            _hintText.text = $"<color=#{ColorUtility.ToHtmlStringRGB(accentColor)}><b>HINT</b></color>\n{text}";
+            _hintCard.gameObject.SetActive(true);
+            PlaceCard(screenPos ?? new Vector2(Screen.width * 0.5f, Screen.height * 0.5f));
             HintShown?.Invoke(text);
         }
 
         /// <summary>Shows the next hint from the 'hints' list.</summary>
-        public void ShowNextHint()
+        public void ShowNextHint(Vector2? screenPos = null)
         {
             if (hints == null || hints.Length == 0) return;
-            ShowHint(hints[_nextHint % hints.Length]);
+            ShowHint(hints[_nextHint % hints.Length], true, screenPos);
             _nextHint++;
         }
 
-        public void ClearHint() => ShowHint("", false);
-
-        IEnumerator FadeIn(Text t)
+        public void ClearHint()
         {
-            var c = t.color;
-            for (float a = 0f; a < 1f; a += Time.unscaledDeltaTime * 3f)
-            {
-                c.a = a;
-                t.color = c;
-                yield return null;
-            }
-            c.a = 1f;
-            t.color = c;
+            if (_hintCard != null) _hintCard.gameObject.SetActive(false);
         }
 
-        // ------------------------------------------------------------------ labels
-
-        void UpdateRoomLabels()
+        /// <summary>Puts the card above the token (or below it near the top edge), inside the screen.</summary>
+        void PlaceCard(Vector2 tokenScreen)
         {
-            if (_leftLabel != null) _leftLabel.text = RoomLabel(leftRoom);
-            if (_rightLabel != null) _rightLabel.text = RoomLabel(rightRoom);
-        }
-
-        string RoomLabel(WallViewController room)
-        {
-            if (room == null) return "";
-            var dots = new char[4];
-            for (int i = 0; i < 4; i++) dots[i] = i == room.CurrentWall ? '●' : '○';
-            return $"<b>{room.roomName.ToUpperInvariant()}</b>  <color=#{ColorUtility.ToHtmlStringRGB(accentColor)}>{new string(dots)}</color>  <size=22>{room.CurrentWallName.ToUpperInvariant()}</size>";
+            float sf = _canvas.scaleFactor;
+            Vector2 size = _hintCard.sizeDelta * sf;
+            float gap = 110f * sf;
+            float y = tokenScreen.y + gap + size.y * 0.5f;
+            if (y + size.y * 0.5f > Screen.height) y = tokenScreen.y - gap - size.y * 0.5f;
+            float x = Mathf.Clamp(tokenScreen.x, size.x * 0.5f, Screen.width - size.x * 0.5f);
+            y = Mathf.Clamp(y, size.y * 0.5f, Screen.height - size.y * 0.5f);
+            _hintCard.position = new Vector2(x, y);
         }
 
         // ------------------------------------------------------------------ UI construction
@@ -244,6 +276,7 @@ namespace EscapeRoom
         void ShowBanner(string text, Color color)
         {
             if (_banner == null) return;
+            ClearHint();
             _bannerText.text = text;
             _bannerText.color = color;
             _banner.SetActive(true);
@@ -253,88 +286,63 @@ namespace EscapeRoom
         {
             var canvasGo = new GameObject("HUD Canvas", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler));
             canvasGo.transform.SetParent(transform, false);
-            var canvas = canvasGo.GetComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 100;
+            _canvas = canvasGo.GetComponent<Canvas>();
+            _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            _canvas.sortingOrder = 100;
             var scaler = canvasGo.GetComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(ReferenceWidth, ReferenceHeight);
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
-            scaler.matchWidthOrHeight = 1f; // keep bar height proportional to screen height -> matches camera viewports
+            scaler.matchWidthOrHeight = 1f;
             var root = (RectTransform)canvasGo.transform;
 
-            // Divider between the two rooms (above the bar).
-            var divider = NewRect("Room Divider", root);
-            divider.anchorMin = new Vector2(0.5f, 0f);
-            divider.anchorMax = new Vector2(0.5f, 1f);
-            divider.offsetMin = new Vector2(-3f, barHeight);
-            divider.offsetMax = new Vector2(3f, 0f);
-            AddImage(divider, Color.black);
-
-            // Bottom bar.
-            var bar = NewRect("Bottom Bar", root);
-            bar.anchorMin = new Vector2(0f, 0f);
-            bar.anchorMax = new Vector2(1f, 0f);
-            bar.pivot = new Vector2(0.5f, 0f);
-            bar.sizeDelta = new Vector2(0f, barHeight);
-            AddImage(bar, barColor);
-
-            var line = NewRect("Top Line", bar);
-            line.anchorMin = new Vector2(0f, 1f);
-            line.anchorMax = new Vector2(1f, 1f);
-            line.pivot = new Vector2(0.5f, 1f);
-            line.sizeDelta = new Vector2(0f, 3f);
-            AddImage(line, accentColor * new Color(1f, 1f, 1f, 0.8f));
-
-            // Left room label.
-            var left = NewRect("Left Room", bar);
-            left.anchorMin = new Vector2(0f, 0f);
-            left.anchorMax = new Vector2(0f, 1f);
-            left.pivot = new Vector2(0f, 0.5f);
-            left.anchoredPosition = new Vector2(30f, 0f);
-            left.sizeDelta = new Vector2(440f, 0f);
-            _leftLabel = AddText(left, 30, TextAnchor.MiddleLeft, Color.white);
-
-            // Timer box.
-            var timerBox = NewRect("Timer", bar);
-            timerBox.anchorMin = new Vector2(0f, 0.5f);
-            timerBox.anchorMax = new Vector2(0f, 0.5f);
-            timerBox.pivot = new Vector2(0f, 0.5f);
-            timerBox.anchoredPosition = new Vector2(490f, -1f);
-            timerBox.sizeDelta = new Vector2(240f, barHeight - 22f);
-            AddImage(timerBox, new Color(1f, 1f, 1f, 0.07f));
-            var timerText = NewRect("Time", timerBox);
+            // Small timer, bottom centre.
+            _timerBox = NewRect("Timer", root);
+            _timerBox.anchorMin = _timerBox.anchorMax = new Vector2(0.5f, 0f);
+            _timerBox.pivot = new Vector2(0.5f, 0f);
+            _timerBox.anchoredPosition = new Vector2(0f, 18f);
+            _timerBox.sizeDelta = new Vector2(230f, 72f);
+            AddImage(_timerBox, panelColor);
+            var timerLine = NewRect("Accent", _timerBox);
+            timerLine.anchorMin = new Vector2(0f, 1f);
+            timerLine.anchorMax = new Vector2(1f, 1f);
+            timerLine.pivot = new Vector2(0.5f, 1f);
+            timerLine.sizeDelta = new Vector2(0f, 3f);
+            AddImage(timerLine, accentColor);
+            var timerText = NewRect("Time", _timerBox);
             Stretch(timerText);
-            _timerText = AddText(timerText, 50, TextAnchor.MiddleCenter, Color.white);
+            _timerText = AddText(timerText, 46, TextAnchor.MiddleCenter, Color.white);
             _timerText.fontStyle = FontStyle.Bold;
+            _timerBox.gameObject.SetActive(false);
 
-            // Hint line (one line, shrinks to fit).
-            var hint = NewRect("Hint", bar);
-            hint.anchorMin = new Vector2(0f, 0.5f);
-            hint.anchorMax = new Vector2(1f, 0.5f);
-            hint.offsetMin = new Vector2(770f, -23f);
-            hint.offsetMax = new Vector2(-500f, 23f);
-            _hintText = AddText(hint, 34, TextAnchor.MiddleLeft, Color.white);
+            // Hint card (hidden until the hint token is placed).
+            _hintCard = NewRect("Hint Card", root);
+            _hintCard.anchorMin = _hintCard.anchorMax = Vector2.zero;
+            _hintCard.pivot = new Vector2(0.5f, 0.5f);
+            _hintCard.sizeDelta = new Vector2(900f, 170f);
+            AddImage(_hintCard, panelColor);
+            var cardLine = NewRect("Accent", _hintCard);
+            cardLine.anchorMin = new Vector2(0f, 0f);
+            cardLine.anchorMax = new Vector2(0f, 1f);
+            cardLine.pivot = new Vector2(0f, 0.5f);
+            cardLine.sizeDelta = new Vector2(6f, 0f);
+            AddImage(cardLine, accentColor);
+            var hintText = NewRect("Text", _hintCard);
+            Stretch(hintText);
+            hintText.offsetMin = new Vector2(34f, 14f);
+            hintText.offsetMax = new Vector2(-26f, -14f);
+            _hintText = AddText(hintText, 32, TextAnchor.MiddleLeft, Color.white);
             _hintText.horizontalOverflow = HorizontalWrapMode.Wrap;
             _hintText.verticalOverflow = VerticalWrapMode.Truncate;
             _hintText.resizeTextForBestFit = true;
-            _hintText.resizeTextMinSize = 18;
-            _hintText.resizeTextMaxSize = 34;
-
-            // Right room label.
-            var right = NewRect("Right Room", bar);
-            right.anchorMin = new Vector2(1f, 0f);
-            right.anchorMax = new Vector2(1f, 1f);
-            right.pivot = new Vector2(1f, 0.5f);
-            right.anchoredPosition = new Vector2(-30f, 0f);
-            right.sizeDelta = new Vector2(440f, 0f);
-            _rightLabel = AddText(right, 30, TextAnchor.MiddleRight, Color.white);
+            _hintText.resizeTextMinSize = 20;
+            _hintText.resizeTextMaxSize = 32;
+            _hintCard.gameObject.SetActive(false);
 
             // End-of-game banner (hidden).
             var banner = NewRect("Banner", root);
             banner.anchorMin = banner.anchorMax = new Vector2(0.5f, 0.5f);
             banner.sizeDelta = new Vector2(1500f, 320f);
-            banner.anchoredPosition = new Vector2(0f, barHeight * 0.5f);
             AddImage(banner, new Color(0f, 0f, 0f, 0.85f));
             var bannerText = NewRect("Text", banner);
             Stretch(bannerText);

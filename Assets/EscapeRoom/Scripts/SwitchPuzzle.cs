@@ -1,19 +1,19 @@
 using System;
-using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace EscapeRoom
 {
     /// <summary>
-    /// Puzzle 1 - the switchbox in the server room.
+    /// Puzzle 1 - the switchbox on the south wall of the server room.
     ///
-    /// 1. Face the switchbox wall in the server room. Put the ring (tangible 4 or 7) on the switchbox
-    ///    for 'placeSeconds' (1 s), then turn it: the zoom follows the ring and is complete at ~90 degrees.
-    ///    Turning only part of the way zooms part of the way; turning back or lifting the ring early lets it fall back.
-    /// 2. Tap a knob to move it: middle -> down -> up -> middle ...  (states: 0 up, 1 middle, 2 down)
-    /// 3. Matching 'solution' restores the power (lights on).
-    /// 4. Turn the ring back to step away (the zoom shrinks with the ring). The ring may be lifted off while zoomed in.
+    /// 1. Zoom in with the ring, then put the HAND token on the table so it touches the FRONT of the
+    ///    switchbox (not just its top) and hold it there briefly -> the camera flies to the switchbox.
+    /// 2. Slide a knob up or down with a finger. It follows the finger and snaps to up / middle / down.
+    ///    (states: 0 up, 1 middle, 2 down)
+    /// 3. Matching 'solution' restores the power (lights on); the camera flies back after a moment.
+    /// 4. Turning the ring back (zoom out) flies back to the bird's-eye view at any time.
     /// </summary>
     public class SwitchPuzzle : MonoBehaviour
     {
@@ -23,283 +23,256 @@ namespace EscapeRoom
         public int[] solution = { 1, 0, 1, 0, 2, 0, 1, 2 };
 
         [Header("Switchbox in the scene")]
-        public WallViewController room;
-        [Tooltip("Wall of 'room' the switchbox hangs on (0 North, 1 East, 2 South, 3 West).")]
-        [Range(0, 3)] public int panelWall = 2;
-        [Tooltip("Front face of the 3D switchbox; its screen area is where the ring has to be placed.")]
+        [Tooltip("Front face (quad) of the 3D switchbox.")]
         public Renderer panelFace;
-        [Tooltip("The 8 knobs on the 3D switchbox (mirror the zoomed-in panel).")]
+        [Tooltip("The 8 knobs on the 3D switchbox.")]
         public Transform[] worldKnobs = new Transform[8];
         public float worldKnobTravel = 0.07f;
 
-        [Header("Ring tangible")]
-        public int[] ringIds = { 4, 7 };
-        public float placeSeconds = 1f;
-        [Tooltip("Draw the circle over the switchbox. Off = players have to find the switchbox themselves.")]
-        public bool showHotspotCircle = false;
-        [Tooltip("Ring turn for a full zoom. The zoom follows the ring: half the turn = half zoomed. " +
-                 "A little under 90 so it is not fiddly.")]
-        public float turnDegrees = 80f;
-        [Tooltip("How quickly the zoom catches up with the ring.")]
-        public float zoomFollowSpeed = 14f;
-        [Tooltip("Extra room around the switchbox on screen where the ring still counts (pixels).")]
-        public float hotspotMarginPx = 90f;
+        [Header("Tokens (overridden by StreamingAssets/tokens.json)")]
+        public int handTokenId = 15;
+        public int ringTokenId = 1;
 
-        [Header("Panel art")]
-        public Sprite panelSprite;
-        [Tooltip("Knob sprite per slot (top row left->right, then bottom row).")]
-        public Sprite[] knobSprites = new Sprite[8];
+        [Header("Getting in with the hand")]
+        [Tooltip("The camera has to be zoomed in at least this much (0 = overview, 1 = fully in).")]
+        [Range(0f, 1f)] public float minZoomToEnter = 0.35f;
+        [Tooltip("How far in front of the switchbox the hand may be (metres).")]
+        public float frontReach = 0.7f;
+        [Tooltip("How far behind the front face still counts (the hand overlapping the box).")]
+        public float frontTolerance = 0.08f;
+        [Tooltip("Extra width left and right of the switchbox (metres).")]
+        public float sideMargin = 0.2f;
+        public float holdSeconds = 0.6f;
+
+        [Header("Close-up")]
+        [Tooltip("How much of the screen height the switchbox fills (1 = exactly).")]
+        public float closeUpFill = 0.85f;
+        public float flySeconds = 1.4f;
+        [Tooltip("Turning the ring back this far (degrees) flies out again.")]
+        public float exitTurnDegrees = 45f;
+        public float autoExitAfterSolveSeconds = 3f;
+
+        [Header("Knob sliding")]
+        [Tooltip("How close (relative to the knob size) a finger must start to grab a knob.")]
+        public float grabRadius = 1.4f;
 
         [Header("Text")]
-        public string solvedHint = "Power restored! The lights are back on - now look for a way through the door.";
         public Color accentColor = new(0.25f, 0.85f, 1f, 1f);
 
         public bool Solved { get; private set; }
-        public bool Zoomed { get; private set; }
+        public bool IsOpen { get; private set; }
         public int GetState(int slot) => _state[slot];
         public event Action OnSolved;
 
-        // Layout of SwitchPanel.png (1437 x 1972), measured in pixels from the top-left corner.
+        // Layout of the panel picture (SwitchPanel.png, 1437 x 1972 px, measured from the top-left corner).
         static readonly Vector2 PanelPx = new(1437f, 1972f);
-        static readonly float[] SlotX = { 260f, 568f, 874f, 1182f };
-        static readonly float[] RowY = { 858f, 1480f };
-        const float TravelPx = 112f;
-        static readonly Vector2 KnobPx = new(172f, 176f);
-        static readonly Vector2 SlotHitPx = new(230f, 560f);
         static readonly Rect ScreenPx = new(710f, 190f, 370f, 245f);
         static readonly Rect IndicatorPx = new(1190f, 215f, 75f, 195f);
-        const float PanelHeightUi = 1220f;
 
         readonly int[] _state = { 1, 1, 1, 1, 1, 1, 1, 1 };
-        Vector3[] _worldKnobMiddle;
+        Vector3[] _knobMiddle;
 
-        // UI
-        Font _font;
-        Canvas _canvas;
-        RectTransform _zoomRoot, _panel, _hotspot;
-        CanvasGroup _zoomGroup;
-        readonly RectTransform[] _knobs = new RectTransform[8];
-        readonly RectTransform[] _slotHit = new RectTransform[8];
-        Image _hotspotRing, _hotspotFill, _indicator;
-        Text _hotspotLabel, _screenText, _footer;
-        float _scale;
+        sealed class Drag { public int Knob; public float StartY; public float StartOffset; public float Offset; }
+        readonly Dictionary<int, Drag> _drags = new();
 
-        // Ring state
-        float _dwell, _grace, _enterAccum, _exitAccum, _zoom;
-        bool _armed;
-        int _entryDir = 1;
         TangibleInput _input;
+        BirdViewController _view;
+        float _dwell, _exitAccum, _solvedAt = -1f;
+        bool _busy, _needHandLeave;
+
+        Text _display;
+        Image _handRing, _handRingBack;
+        Image _indicator;
+        RectTransform _handLabelRect;
 
         void Awake()
         {
-            _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            _worldKnobMiddle = new Vector3[worldKnobs.Length];
+            _knobMiddle = new Vector3[worldKnobs.Length];
             for (int i = 0; i < worldKnobs.Length; i++)
-                if (worldKnobs[i] != null) _worldKnobMiddle[i] = worldKnobs[i].localPosition;
-            BuildUI();
+                if (worldKnobs[i] != null) _knobMiddle[i] = worldKnobs[i].localPosition;
+            BuildPanelDisplay();
+            BuildHandLabel();
         }
 
         void Start()
         {
+            _view = BirdViewController.Instance != null ? BirdViewController.Instance : FindAnyObjectByType<BirdViewController>();
             _input = TangibleInput.Instance != null ? TangibleInput.Instance : FindAnyObjectByType<TangibleInput>();
             if (_input != null)
             {
                 _input.Rotated += OnRotated;
-                _input.Tapped += OnTap;
-                _input.ObjectRemoved += OnRemoved;
+                _input.PointerDown += OnPointerDown;
+                _input.PointerMoved += OnPointerMoved;
+                _input.PointerUp += OnPointerUp;
             }
-            UpdateScreen();
+            UpdateDisplay();
         }
 
         void OnDestroy()
         {
             if (_input == null) return;
             _input.Rotated -= OnRotated;
-            _input.Tapped -= OnTap;
-            _input.ObjectRemoved -= OnRemoved;
+            _input.PointerDown -= OnPointerDown;
+            _input.PointerMoved -= OnPointerMoved;
+            _input.PointerUp -= OnPointerUp;
         }
 
-        bool IsRing(int id) => Array.IndexOf(ringIds, id) >= 0;
-
-        // ------------------------------------------------------------------ ring handling
+        // ------------------------------------------------------------------ entering with the hand
 
         void Update()
         {
             UpdateKnobVisuals();
-            UpdateZoomVisual();
-            // Keep the server room view still while the ring is zooming in or the switchbox is open.
-            if (room != null) room.inputLocked = Zoomed || _zoom > 0.001f || (_armed && _enterAccum != 0f);
+            _handLabelRect.gameObject.SetActive(false);
 
-            bool started = GameHUD.Instance == null || GameHUD.Instance.GameStarted;
-            if (!started || room == null || Zoomed || !TryGetHotspot(out var spot))
+            bool started = GameHUD.Instance == null || GameHUD.Instance.GameStarted;   // not during the tutorial
+            if (!started || _view == null || _input == null || panelFace == null) return;
+
+            if (IsOpen)
             {
-                if (!Zoomed) Disarm();
-                _hotspot.gameObject.SetActive(false);
+                if (Solved && _solvedAt > 0f && Time.time - _solvedAt > autoExitAfterSolveSeconds) Leave();
+                return;
+            }
+            if (_busy || _view.IsFlying || _view.InCloseUp) return;
+
+            bool handHere = _input.TryGetScreenPosition(handTokenId, out var handScreen) && HandAtFront(handScreen);
+            if (_needHandLeave)
+            {
+                if (!handHere) _needHandLeave = false;
+                _dwell = 0f;
+                return;
+            }
+            if (!handHere || _view.Zoom01 < minZoomToEnter)
+            {
+                _dwell = 0f;
+                if (handHere) ShowHandRing(handScreen, 0f, false);
                 return;
             }
 
-            _hotspot.gameObject.SetActive(true);
-            float sf = _canvas.scaleFactor;
-            _hotspot.position = spot.center;
-            float size = Mathf.Max(spot.width, spot.height) + 40f;
-            _hotspot.sizeDelta = new Vector2(size, size) / sf;
-
-            bool ringHere = RingInside(spot);
-            if (ringHere)
-            {
-                _grace = 0.6f;
-                if (!_armed)
-                {
-                    _dwell += Time.deltaTime;
-                    if (_dwell >= placeSeconds)
-                    {
-                        _armed = true;
-                        _enterAccum = 0f;
-                    }
-                }
-            }
-            else if ((_grace -= Time.deltaTime) <= 0f)
-            {
-                Disarm();
-            }
-
-            // Visual feedback.
-            float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * 3f);
-            _hotspotFill.fillAmount = _armed ? 1f : Mathf.Clamp01(_dwell / placeSeconds);
-            _hotspotFill.color = _armed ? accentColor : new Color(accentColor.r, accentColor.g, accentColor.b, 0.85f);
-            _hotspotRing.color = new Color(1f, 1f, 1f, ringHere || _armed ? 0.8f : 0.18f + 0.22f * pulse);
-            _hotspotRing.enabled = showHotspotCircle;
-            _hotspotFill.enabled = showHotspotCircle;
-            _hotspotLabel.text = _armed ? "Turn the ring 90°" : _dwell > 0f ? "Hold the ring still..." : "";
+            _dwell += Time.deltaTime;
+            ShowHandRing(handScreen, _dwell / Mathf.Max(0.01f, holdSeconds), true);
+            if (_dwell >= holdSeconds) Enter();
         }
 
-        void Disarm()
+        /// <summary>Is the hand (screen position) on the floor right in front of the switchbox?</summary>
+        public bool HandAtFront(Vector2 handScreen)
         {
-            _armed = false;
+            if (!_view.ScreenToFloor(handScreen, out var floor)) return false;
+            var face = panelFace.transform;
+            Vector3 normal = -face.forward;   // the quad's visible side points into the room
+            Vector3 right = Vector3.Cross(Vector3.up, normal).normalized;
+            Vector3 centre = panelFace.bounds.center;
+            Vector3 d = floor - new Vector3(centre.x, 0f, centre.z);
+            float ahead = Vector3.Dot(d, normal);
+            float side = Mathf.Abs(Vector3.Dot(d, right));
+            float halfWidth = face.lossyScale.x * 0.5f;
+            return ahead >= -frontTolerance && ahead <= frontReach && side <= halfWidth + sideMargin;
+        }
+
+        /// <summary>A ring around the hand token that fills while it opens the switchbox (no text).
+        /// Dim and empty when the hand is in place but the camera is not zoomed in enough.</summary>
+        void ShowHandRing(Vector2 screen, float progress, bool active)
+        {
+            _handLabelRect.gameObject.SetActive(true);
+            _handLabelRect.position = screen;
+            _handRing.fillAmount = Mathf.Clamp01(progress);
+            _handRingBack.color = active ? new Color(1f, 1f, 1f, 0.35f) : new Color(1f, 1f, 1f, 0.12f + 0.1f * Mathf.PingPong(Time.time * 2f, 1f));
+        }
+
+        public void Enter()
+        {
+            if (IsOpen || _busy) return;
+            _busy = true;
             _dwell = 0f;
-            _enterAccum = 0f;
+            _exitAccum = 0f;
+            _view.inputLocked = true;
+
+            var face = panelFace.transform;
+            Vector3 normal = -face.forward;
+            Vector3 centre = panelFace.bounds.center;
+            float height = face.lossyScale.y / Mathf.Max(0.1f, closeUpFill);
+            float dist = height * 0.5f / Mathf.Tan(_view.viewCamera.fieldOfView * 0.5f * Mathf.Deg2Rad);
+            Vector3 pos = centre + normal * dist;
+            Quaternion rot = Quaternion.LookRotation(-normal, Vector3.up);
+            _view.FlyTo(pos, rot, flySeconds, () => { IsOpen = true; _busy = false; });
         }
 
-        bool RingInside(Rect spot)
+        public void Leave()
         {
-            if (_input == null) return false;
-            var area = new Rect(spot.xMin - hotspotMarginPx, spot.yMin - hotspotMarginPx,
-                spot.width + 2f * hotspotMarginPx, spot.height + 2f * hotspotMarginPx);
-            foreach (int id in ringIds)
-                if (_input.TryGetScreenPosition(id, out var p) && area.Contains(p)) return true;
-            return false;
-        }
-
-        /// <summary>Screen rectangle (pixels) of the switchbox while the room faces its wall.</summary>
-        public bool TryGetHotspot(out Rect rect)
-        {
-            rect = default;
-            if (panelFace == null || room == null || room.viewCamera == null || room.CurrentWall != panelWall) return false;
-            var cam = room.viewCamera;
-            var b = panelFace.bounds;
-            Vector2 min = new(float.MaxValue, float.MaxValue), max = new(float.MinValue, float.MinValue);
-            for (int i = 0; i < 8; i++)
+            if (!IsOpen || _busy) return;
+            _busy = true;
+            IsOpen = false;
+            _drags.Clear();
+            _solvedAt = -1f;
+            _view.FlyBack(flySeconds * 0.85f, () =>
             {
-                var c = new Vector3((i & 1) == 0 ? b.min.x : b.max.x, (i & 2) == 0 ? b.min.y : b.max.y, (i & 4) == 0 ? b.min.z : b.max.z);
-                var sp = cam.WorldToScreenPoint(c);
-                if (sp.z <= 0f) return false;
-                min = Vector2.Min(min, sp);
-                max = Vector2.Max(max, sp);
-            }
-            var pr = cam.pixelRect;
-            min = Vector2.Max(min, pr.min);
-            max = Vector2.Min(max, pr.max);
-            if (max.x - min.x < 8f || max.y - min.y < 8f) return false;
-            rect = Rect.MinMaxRect(min.x, min.y, max.x, max.y);
-            return true;
+                _view.inputLocked = false;
+                _busy = false;
+                _needHandLeave = true;   // lift / move the hand before it can open the box again
+            });
         }
 
         void OnRotated(int id, float delta)
         {
-            if (!IsRing(id)) return;
-            if (Zoomed)
+            if (id != ringTokenId || !IsOpen || _busy) return;
+            // Only turning back (zoom out) counts.
+            _exitAccum = Mathf.Max(0f, _exitAccum - delta);
+            if (_exitAccum >= exitTurnDegrees) Leave();
+        }
+
+        // ------------------------------------------------------------------ sliding the knobs
+
+        void OnPointerDown(int pointer, Vector2 screen)
+        {
+            if (!IsOpen || _busy || Solved) return;
+            var cam = _view.viewCamera;
+            int best = -1;
+            float bestDist = float.MaxValue;
+            for (int i = 0; i < worldKnobs.Length; i++)
             {
-                // Only turning back (opposite to the way in) counts; over-turning further does not need undoing.
-                _exitAccum = Mathf.Max(0f, _exitAccum - delta * _entryDir);
-                if (_exitAccum >= turnDegrees) ZoomOut();
-                return;
+                var k = worldKnobs[i];
+                if (k == null) continue;
+                Vector3 c = cam.WorldToScreenPoint(k.position);
+                Vector3 top = cam.WorldToScreenPoint(k.position + k.up * k.lossyScale.y * 0.5f);
+                Vector3 side = cam.WorldToScreenPoint(k.position + k.right * k.lossyScale.x * 0.5f);
+                float rx = Mathf.Abs(side.x - c.x) * grabRadius, ry = Mathf.Abs(top.y - c.y) * grabRadius;
+                float dx = (screen.x - c.x) / Mathf.Max(1f, rx), dy = (screen.y - c.y) / Mathf.Max(1f, ry);
+                float dist = dx * dx + dy * dy;
+                if (dist <= 1f && dist < bestDist) { best = i; bestDist = dist; }
             }
-            if (!_armed) return;
-            _enterAccum += delta;
-            if (Mathf.Abs(_enterAccum) >= turnDegrees)
-            {
-                _entryDir = _enterAccum > 0f ? 1 : -1;
-                ZoomIn();
-            }
+            if (best < 0) return;
+            float offset = OffsetFor(_state[best]);
+            _drags[pointer] = new Drag { Knob = best, StartY = screen.y, StartOffset = offset, Offset = offset };
         }
 
-        void OnRemoved(int id)
+        void OnPointerMoved(int pointer, Vector2 screen)
         {
-            if (!IsRing(id)) return;
-            if (!Zoomed) Disarm();       // half-way in -> zoom falls back
-            else _exitAccum = 0f;        // half-way out -> switchbox stays open
+            if (!_drags.TryGetValue(pointer, out var d)) return;
+            var k = worldKnobs[d.Knob];
+            var cam = _view.viewCamera;
+            Vector3 mid = k.parent.TransformPoint(_knobMiddle[d.Knob]);
+            Vector3 up = k.parent.TransformPoint(_knobMiddle[d.Knob] + Vector3.up * worldKnobTravel);
+            float pxPerTravel = cam.WorldToScreenPoint(up).y - cam.WorldToScreenPoint(mid).y;
+            if (Mathf.Abs(pxPerTravel) < 1f) return;
+            d.Offset = Mathf.Clamp(d.StartOffset + (screen.y - d.StartY) / pxPerTravel * worldKnobTravel,
+                -worldKnobTravel, worldKnobTravel);
         }
 
-        // ------------------------------------------------------------------ zoom
-
-        /// <summary>0 = room view, 1 = switchbox fully zoomed in. Follows the ring while it turns.</summary>
-        public float ZoomAmount => _zoom;
-
-        public void ZoomIn()
+        void OnPointerUp(int pointer, Vector2 screen)
         {
-            if (Zoomed) return;
-            Zoomed = true;
-            _exitAccum = 0f;
-            Disarm();
+            if (!_drags.Remove(pointer, out var d)) return;
+            int state = d.Offset > worldKnobTravel * 0.5f ? Up : d.Offset < -worldKnobTravel * 0.5f ? Down : Middle;
+            SetState(d.Knob, state);
         }
 
-        public void ZoomOut()
-        {
-            if (!Zoomed) return;
-            Zoomed = false;
-            _exitAccum = 0f;
-            Disarm();
-        }
-
-        void UpdateZoomVisual()
-        {
-            float target = Zoomed
-                ? 1f - Mathf.Clamp01(_exitAccum / turnDegrees)
-                : _armed ? Mathf.Clamp01(Mathf.Abs(_enterAccum) / turnDegrees) : 0f;
-            _zoom = Mathf.Lerp(_zoom, target, 1f - Mathf.Exp(-zoomFollowSpeed * Time.deltaTime));
-            if (Mathf.Abs(_zoom - target) < 0.002f) _zoom = target;
-
-            bool show = _zoom > 0.001f;
-            if (_zoomRoot.gameObject.activeSelf != show) _zoomRoot.gameObject.SetActive(show);
-            if (!show) return;
-            float k = Mathf.SmoothStep(0f, 1f, _zoom);
-            _zoomGroup.alpha = k;
-            _panel.localScale = Vector3.one * Mathf.Lerp(0.35f, 1f, k);
-        }
-
-        // ------------------------------------------------------------------ knobs
-
-        void OnTap(Vector2 screen)
-        {
-            if (!Zoomed || _zoom < 0.95f || Solved) return;
-            for (int i = 0; i < 8; i++)
-            {
-                if (!RectTransformUtility.RectangleContainsScreenPoint(_slotHit[i], screen, null)) continue;
-                Cycle(i);
-                return;
-            }
-        }
-
-        /// <summary>Screen position (pixels) of a slot while zoomed in (for tests / tutorials).</summary>
-        public Vector2 SlotScreenPosition(int slot) => RectTransformUtility.WorldToScreenPoint(null, _slotHit[slot].position);
-
-        /// <summary>Moves a knob one step: middle -> down -> up -> middle.</summary>
-        public void Cycle(int slot)
+        /// <summary>Sets a knob (used by sliding; also handy for tests).</summary>
+        public void SetState(int slot, int state)
         {
             if (Solved) return;
-            _state[slot] = _state[slot] switch { Middle => Down, Down => Up, _ => Middle };
+            _state[slot] = Mathf.Clamp(state, Up, Down);
             if (IsSolved()) Solve();
         }
+
+        float OffsetFor(int state) => state == Up ? worldKnobTravel : state == Down ? -worldKnobTravel : 0f;
 
         bool IsSolved()
         {
@@ -311,195 +284,141 @@ namespace EscapeRoom
         void Solve()
         {
             Solved = true;
-            UpdateScreen();
+            _solvedAt = Time.time;
+            _drags.Clear();
+            UpdateDisplay();
             if (PowerController.Instance != null) PowerController.Instance.RestorePower();
-            if (GameHUD.Instance != null) GameHUD.Instance.ShowHint(solvedHint, false);
             Debug.Log("[EscapeRoom] Puzzle 1 solved - power restored.");
             OnSolved?.Invoke();
         }
 
-        void UpdateScreen()
-        {
-            if (_screenText == null) return;
-            _screenText.text = Solved ? "POWER\nON" : "POWER\nOFF";
-            _screenText.color = Solved ? new Color(0.3f, 1f, 0.4f) : new Color(1f, 0.3f, 0.25f);
-            _indicator.color = Solved ? new Color(0.2f, 1f, 0.3f, 0.9f) : new Color(0f, 0f, 0f, 0f);
-            _footer.text = Solved
-                ? "Power restored.  Turn the ring back 90° to step away."
-                : "Tap a knob to move it.  Turn the ring back 90° to step away.";
-        }
-
-        float OffsetPx(int state) => state == Up ? -TravelPx : state == Down ? TravelPx : 0f;
-
         void UpdateKnobVisuals()
         {
             float k = 1f - Mathf.Exp(-16f * Time.deltaTime);
-            for (int i = 0; i < 8; i++)
+            var dragged = new Dictionary<int, float>();
+            foreach (var d in _drags.Values) dragged[d.Knob] = d.Offset;
+            for (int i = 0; i < worldKnobs.Length; i++)
             {
-                if (_knobs[i] != null)
-                {
-                    var target = new Vector2(SlotX[i % 4] * _scale, -(RowY[i / 4] + OffsetPx(_state[i])) * _scale);
-                    _knobs[i].anchoredPosition = Vector2.Lerp(_knobs[i].anchoredPosition, target, k);
-                }
-                if (i < worldKnobs.Length && worldKnobs[i] != null)
-                {
-                    float y = _state[i] == Up ? worldKnobTravel : _state[i] == Down ? -worldKnobTravel : 0f;
-                    var target = _worldKnobMiddle[i] + Vector3.up * y;
-                    worldKnobs[i].localPosition = Vector3.Lerp(worldKnobs[i].localPosition, target, k);
-                }
+                if (worldKnobs[i] == null) continue;
+                var target = _knobMiddle[i] + Vector3.up * (dragged.TryGetValue(i, out float off) ? off : OffsetFor(_state[i]));
+                worldKnobs[i].localPosition = dragged.ContainsKey(i)
+                    ? target
+                    : Vector3.Lerp(worldKnobs[i].localPosition, target, k);
             }
         }
 
-        // ------------------------------------------------------------------ UI
+        // ------------------------------------------------------------------ display on the 3D switchbox
 
-        void BuildUI()
+        void UpdateDisplay()
         {
-            var canvasGo = new GameObject("Switchbox Canvas", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler));
-            canvasGo.transform.SetParent(transform, false);
-            _canvas = canvasGo.GetComponent<Canvas>();
-            _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            _canvas.sortingOrder = 150;
-            var scaler = canvasGo.GetComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(GameHUD.ReferenceWidth, GameHUD.ReferenceHeight);
-            scaler.matchWidthOrHeight = 1f;
-            var root = (RectTransform)canvasGo.transform;
-            var ringSprite = MakeRingSprite();
-
-            // Hotspot marker over the switchbox.
-            _hotspot = NewRect("Ring Hotspot", root);
-            _hotspot.anchorMin = _hotspot.anchorMax = Vector2.zero;
-            _hotspotRing = AddImage(_hotspot, Color.white, ringSprite);
-            var fill = NewRect("Progress", _hotspot);
-            Stretch(fill);
-            _hotspotFill = AddImage(fill, accentColor, ringSprite);
-            _hotspotFill.type = Image.Type.Filled;
-            _hotspotFill.fillMethod = Image.FillMethod.Radial360;
-            _hotspotFill.fillOrigin = (int)Image.Origin360.Top;
-            _hotspotFill.fillAmount = 0f;
-            var label = NewRect("Label", _hotspot);
-            label.anchorMin = new Vector2(0.5f, 0f);
-            label.anchorMax = new Vector2(0.5f, 0f);
-            label.pivot = new Vector2(0.5f, 1f);
-            label.anchoredPosition = new Vector2(0f, -10f);
-            label.sizeDelta = new Vector2(600f, 50f);
-            _hotspotLabel = AddText(label, 34, TextAnchor.UpperCenter, Color.white);
-            _hotspot.gameObject.SetActive(false);
-
-            // Zoomed-in switchbox over the server room half (above the bottom bar).
-            float bar = GameHUD.Instance != null ? GameHUD.Instance.barHeight : 84f;
-            _zoomRoot = NewRect("Switchbox Zoom", root);
-            _zoomRoot.anchorMin = new Vector2(0.5f, 0f);
-            _zoomRoot.anchorMax = new Vector2(1f, 1f);
-            _zoomRoot.offsetMin = new Vector2(3f, bar);
-            _zoomRoot.offsetMax = Vector2.zero;
-            _zoomGroup = _zoomRoot.gameObject.AddComponent<CanvasGroup>();
-            _zoomGroup.blocksRaycasts = false;
-            AddImage(_zoomRoot, new Color(0f, 0f, 0f, 0.9f), null);
-
-            _scale = PanelHeightUi / PanelPx.y;
-            _panel = NewRect("Panel", _zoomRoot);
-            _panel.anchorMin = _panel.anchorMax = new Vector2(0.5f, 0.5f);
-            _panel.sizeDelta = PanelPx * _scale;
-            _panel.anchoredPosition = new Vector2(0f, 25f);
-            AddImage(_panel, Color.white, panelSprite);
-
-            // Display text and indicator lamp.
-            var screen = PanelChild("Display", ScreenPx);
-            _screenText = AddText(screen, 64, TextAnchor.MiddleCenter, Color.red);
-            _screenText.fontStyle = FontStyle.Bold;
-            _screenText.lineSpacing = 0.9f;
-            var ind = PanelChild("Indicator", IndicatorPx);
-            _indicator = AddImage(ind, Color.clear, null);
-
-            for (int i = 0; i < 8; i++)
-            {
-                var hit = PanelChild("Slot " + (i + 1), new Rect(SlotX[i % 4] - SlotHitPx.x / 2f, RowY[i / 4] - SlotHitPx.y / 2f, SlotHitPx.x, SlotHitPx.y));
-                _slotHit[i] = hit;
-
-                var knob = NewRect("Knob " + (i + 1), _panel);
-                knob.anchorMin = knob.anchorMax = new Vector2(0f, 1f);
-                knob.pivot = new Vector2(0.5f, 0.5f);
-                knob.sizeDelta = KnobPx * _scale;
-                knob.anchoredPosition = new Vector2(SlotX[i % 4] * _scale, -RowY[i / 4] * _scale);
-                AddImage(knob, Color.white, i < knobSprites.Length ? knobSprites[i] : null);
-                _knobs[i] = knob;
-            }
-
-            var foot = NewRect("Footer", _zoomRoot);
-            foot.anchorMin = new Vector2(0f, 0f);
-            foot.anchorMax = new Vector2(1f, 0f);
-            foot.pivot = new Vector2(0.5f, 0f);
-            foot.sizeDelta = new Vector2(0f, 60f);
-            foot.anchoredPosition = new Vector2(0f, 8f);
-            _footer = AddText(foot, 30, TextAnchor.MiddleCenter, Color.white);
-
-            _zoomRoot.gameObject.SetActive(false);
+            if (_display == null) return;
+            _display.text = Solved ? "POWER\nON" : "POWER\nOFF";
+            _display.color = Solved ? new Color(0.3f, 1f, 0.4f) : new Color(1f, 0.3f, 0.25f);
+            _indicator.color = Solved ? new Color(0.2f, 1f, 0.3f, 0.95f) : new Color(0f, 0f, 0f, 0f);
         }
 
-        RectTransform PanelChild(string n, Rect px)
+        /// <summary>A small world-space canvas on the panel face for the screen text and indicator lamp.</summary>
+        void BuildPanelDisplay()
         {
-            var rt = NewRect(n, _panel);
+            if (panelFace == null) return;
+            var face = panelFace.transform.parent != null ? panelFace.transform.parent : panelFace.transform;
+            Vector2 sizeM = new(panelFace.transform.localScale.x, panelFace.transform.localScale.y);
+            float metersPerPx = sizeM.x / PanelPx.x;
+
+            var go = new GameObject("Panel Display", typeof(RectTransform), typeof(Canvas));
+            go.transform.SetParent(face, false);
+            go.transform.localPosition = panelFace.transform.localPosition + new Vector3(0f, 0f, -0.007f);
+            go.transform.localRotation = Quaternion.identity;
+            go.transform.localScale = Vector3.one * metersPerPx;
+            var canvas = go.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.WorldSpace;
+            var root = (RectTransform)go.transform;
+            root.sizeDelta = PanelPx;
+
+            var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            var screen = PanelChild(root, "Screen", ScreenPx);
+            _display = screen.gameObject.AddComponent<Text>();
+            _display.font = font;
+            _display.fontSize = 84;
+            _display.fontStyle = FontStyle.Bold;
+            _display.alignment = TextAnchor.MiddleCenter;
+            _display.lineSpacing = 0.9f;
+            _display.horizontalOverflow = HorizontalWrapMode.Overflow;
+            _display.verticalOverflow = VerticalWrapMode.Overflow;
+            _display.raycastTarget = false;
+
+            var ind = PanelChild(root, "Indicator", IndicatorPx);
+            _indicator = ind.gameObject.AddComponent<Image>();
+            _indicator.raycastTarget = false;
+        }
+
+        static RectTransform PanelChild(RectTransform root, string name, Rect px)
+        {
+            var go = new GameObject(name, typeof(RectTransform));
+            go.transform.SetParent(root, false);
+            var rt = (RectTransform)go.transform;
             rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f);
             rt.pivot = new Vector2(0f, 1f);
-            rt.anchoredPosition = new Vector2(px.x * _scale, -px.y * _scale);
-            rt.sizeDelta = new Vector2(px.width * _scale, px.height * _scale);
+            rt.anchoredPosition = new Vector2(px.x, -px.y);
+            rt.sizeDelta = new Vector2(px.width, px.height);
             return rt;
         }
 
-        static Sprite MakeRingSprite()
+        /// <summary>A progress ring around the hand token while it opens the switchbox.</summary>
+        void BuildHandLabel()
         {
-            const int n = 256;
-            var tex = new Texture2D(n, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
-            var px = new Color32[n * n];
-            float c = (n - 1) / 2f, outer = n / 2f - 2f, inner = outer - 14f;
-            for (int y = 0; y < n; y++)
-            for (int x = 0; x < n; x++)
+            var go = new GameObject("Switchbox Hand Ring", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler));
+            go.transform.SetParent(transform, false);
+            var canvas = go.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 150;
+            var scaler = go.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(GameHUD.ReferenceWidth, GameHUD.ReferenceHeight);
+            scaler.matchWidthOrHeight = 1f;
+
+            var sprite = RingSprite(128, 0.82f);
+            var ring = new GameObject("Ring", typeof(RectTransform));
+            ring.transform.SetParent(go.transform, false);
+            _handLabelRect = (RectTransform)ring.transform;
+            _handLabelRect.anchorMin = _handLabelRect.anchorMax = Vector2.zero;
+            _handLabelRect.sizeDelta = new Vector2(220f, 220f);
+            _handRingBack = ring.AddComponent<Image>();
+            _handRingBack.sprite = sprite;
+            _handRingBack.raycastTarget = false;
+
+            var fill = new GameObject("Fill", typeof(RectTransform));
+            fill.transform.SetParent(ring.transform, false);
+            var frt = (RectTransform)fill.transform;
+            frt.anchorMin = Vector2.zero; frt.anchorMax = Vector2.one;
+            frt.offsetMin = frt.offsetMax = Vector2.zero;
+            _handRing = fill.AddComponent<Image>();
+            _handRing.sprite = sprite;
+            _handRing.color = accentColor;
+            _handRing.type = Image.Type.Filled;
+            _handRing.fillMethod = Image.FillMethod.Radial360;
+            _handRing.fillOrigin = (int)Image.Origin360.Top;
+            _handRing.fillClockwise = true;
+            _handRing.raycastTarget = false;
+            _handLabelRect.gameObject.SetActive(false);
+        }
+
+        /// <summary>White anti-aliased ring texture (inner radius as a fraction of the outer one).</summary>
+        static Sprite RingSprite(int size, float inner)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            float c = (size - 1) * 0.5f, outerR = size * 0.5f - 1f, innerR = outerR * inner;
+            var px = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
             {
-                float d = Vector2.Distance(new Vector2(x, y), new Vector2(c, c));
-                float a = Mathf.Clamp01(outer - d) * Mathf.Clamp01(d - inner);
-                px[y * n + x] = new Color32(255, 255, 255, (byte)(a * 255));
+                float d = Mathf.Sqrt((x - c) * (x - c) + (y - c) * (y - c));
+                float a = Mathf.Clamp01(outerR - d + 0.5f) * Mathf.Clamp01(d - innerR + 0.5f);
+                px[y * size + x] = new Color32(255, 255, 255, (byte)(a * 255));
             }
             tex.SetPixels32(px);
             tex.Apply();
-            return Sprite.Create(tex, new Rect(0, 0, n, n), new Vector2(0.5f, 0.5f));
-        }
-
-        static RectTransform NewRect(string n, Transform parent)
-        {
-            var go = new GameObject(n, typeof(RectTransform));
-            go.transform.SetParent(parent, false);
-            return (RectTransform)go.transform;
-        }
-
-        static void Stretch(RectTransform rt)
-        {
-            rt.anchorMin = Vector2.zero;
-            rt.anchorMax = Vector2.one;
-            rt.offsetMin = rt.offsetMax = Vector2.zero;
-        }
-
-        static Image AddImage(RectTransform rt, Color c, Sprite sprite)
-        {
-            var i = rt.gameObject.AddComponent<Image>();
-            i.sprite = sprite;
-            i.color = c;
-            i.raycastTarget = false;
-            if (sprite != null) i.preserveAspect = true;
-            return i;
-        }
-
-        Text AddText(RectTransform rt, int size, TextAnchor anchor, Color color)
-        {
-            var t = rt.gameObject.AddComponent<Text>();
-            t.font = _font;
-            t.fontSize = size;
-            t.alignment = anchor;
-            t.color = color;
-            t.raycastTarget = false;
-            t.horizontalOverflow = HorizontalWrapMode.Overflow;
-            t.verticalOverflow = VerticalWrapMode.Overflow;
-            return t;
+            return Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f));
         }
     }
 }

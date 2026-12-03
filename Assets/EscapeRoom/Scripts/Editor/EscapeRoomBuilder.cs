@@ -32,11 +32,11 @@ namespace EscapeRoom.EditorTools
         const float RoomW = 6f;    // along X, each room
         const float RoomD = 6f;    // along Z
         const float RoomH = 3.2f;
-        const float WallT = 0.2f;
+        const float WallT = 0.4f;   // thick walls read clearly from the bird's-eye view
         const float DoorW = 1.2f;
         const float DoorH = 2.2f;
+        const float ExitDoorX = -4.9f;   // centre of the exit door in the lab's south wall
 
-        const float BarHeight = 84f; // must match GameHUD.barHeight
 
         enum Wall { North, East, South, West }
         enum Fit { Height, Longest }
@@ -53,7 +53,7 @@ namespace EscapeRoom.EditorTools
         // Materials
         static Material _labWall, _labFloor, _labCeiling, _srvWall, _srvFloor, _srvCeiling;
         static Material _door, _doorFrame, _metal, _darkPlastic, _lampWhite, _lampBlue, _screen, _ledRed, _ledGreen,
-            _whiteboard, _red, _wood;
+            _whiteboard, _red, _wood, _wallCap, _ground, _labBand, _rug, _hazard;
         static Material[] _posters;
         static Material _lampOff, _emergencyMat, _clueMat, _panelMat;
         static Material[] _knobMats;
@@ -67,7 +67,7 @@ namespace EscapeRoom.EditorTools
         // Collected while building, wired into PowerController / SwitchPuzzle.
         static List<Light> _lamps, _emergencyLights;
         static List<Renderer> _lampRenderers, _emergencyRenderers;
-        static Renderer _switchFace;
+        static Renderer _switchFace, _clueRenderer;
         static Transform[] _switchKnobs;
 
         [MenuItem("Escape Room/Build Escape Room Scene", priority = 0)]
@@ -93,6 +93,8 @@ namespace EscapeRoom.EditorTools
             RenderSettings.ambientLight = new Color(0.20f, 0.20f, 0.23f);
 
             var building = new GameObject("Building").transform;
+            // Dark ground around the building, so nothing ever looks into a void.
+            Box("Ground", building, new Vector3(0f, -0.12f, 0f), new Vector3(60f, 0.1f, 60f), _ground);
             var lab = NewRoom("Main Lab", -RoomW, 0f, building);
             var srv = NewRoom("Server Room", 0f, RoomW, building);
 
@@ -112,24 +114,21 @@ namespace EscapeRoom.EditorTools
             var input = inputGo.AddComponent<TangibleInput>();
             input.session = session;
 
-            var labView = CreateView(lab, "Lab View", tangibleId: 1, startWall: (int)Wall.North, left: true, audioListener: true);
-            var srvView = CreateView(srv, "Server View", tangibleId: 2, startWall: (int)Wall.East, left: false, audioListener: false);
+            var birdView = CreateBirdView(systems);
 
             var hudGo = new GameObject("Game HUD");
             hudGo.transform.SetParent(systems, false);
             var hud = hudGo.AddComponent<GameHUD>();
-            hud.leftRoom = labView;
-            hud.rightRoom = srvView;
-            hud.barHeight = BarHeight;
-            hud.startTimerOnPlay = false; // the intro dialogue starts the game
-            hud.startMessage = "The power is out! Turn object 1 to look around the lab, object 2 for the server room.";
+            hud.birdView = birdView;
+            hud.startTimerOnPlay = false; // the tutorial (after the intro) starts the game
+            hud.hintTokenId = 20;          // see StreamingAssets/tokens.json
             hud.hints = new[]
             {
                 "The switchbox in the server room controls the power. The lab has the clue.",
-                "Look closely at the old circuit poster in the lab.",
-                "Put the ring on the switchbox for 1 second, then turn it 90 degrees.",
-                "Each knob can be up, middle or down. Tap a knob to move it.",
-                "Turn the ring back 90 degrees to step away from the switchbox.",
+                "Zoom in with the ring to read the old circuit poster in the lab.",
+                "Zoom in, then put the hand token right in front of the switchbox to open it.",
+                "Slide each knob up or down with your finger - up, middle or down.",
+                "Turn the ring back (zoom out) to leave the switchbox.",
             };
 
             var power = systems.gameObject.AddComponent<PowerController>();
@@ -143,16 +142,11 @@ namespace EscapeRoom.EditorTools
             var puzzleGo = new GameObject("Puzzle 1 - Switchbox");
             puzzleGo.transform.SetParent(systems, false);
             var puzzle = puzzleGo.AddComponent<SwitchPuzzle>();
-            puzzle.room = srvView;
-            puzzle.panelWall = (int)Wall.South;
             puzzle.panelFace = _switchFace;
             puzzle.worldKnobs = _switchKnobs;
             puzzle.worldKnobTravel = SwitchTravelLocal;
-            puzzle.panelSprite = _panelSprite;
-            puzzle.knobSprites = _slotKnobSprites;
-            puzzle.ringIds = new[] { 4, 7 };
-            puzzle.placeSeconds = 1f;
-            puzzle.showHotspotCircle = false;
+            puzzle.handTokenId = 15;   // see StreamingAssets/tokens.json
+            puzzle.ringTokenId = 1;
 
             var musicGo = new GameObject("Background Music");
             musicGo.transform.SetParent(systems, false);
@@ -165,6 +159,12 @@ namespace EscapeRoom.EditorTools
             introGo.transform.SetParent(systems, false);
             introGo.AddComponent<IntroDialogue>();
 
+            var tutorialGo = new GameObject("Tutorial");
+            tutorialGo.transform.SetParent(systems, false);
+            var tutorial = tutorialGo.AddComponent<Tutorial>();
+            tutorial.birdView = birdView;
+            tutorial.posterRenderer = _clueRenderer;
+
             door.name = "Door (Lab <-> Server Room)";
 
             EditorSceneManager.SaveScene(scene, ScenePath);
@@ -172,9 +172,9 @@ namespace EscapeRoom.EditorTools
             ConfigurePlayer();
             AssetDatabase.SaveAssets();
 
-            Selection.activeGameObject = labView.gameObject;
+            Selection.activeGameObject = birdView.gameObject;
             Debug.Log("[EscapeRoom] Scene built: " + ScenePath +
-                      "  |  Play: A/D or wheel on the left half turns the lab, arrows or wheel on the right half turns the server room, H = next hint.");
+                      "  |  Play: A/D = look west/east, arrows = look north/south, wheel = travel towards what is under the mouse, G = hand token, T = hint token, Space = skip tutorial step.");
         }
 
         [MenuItem("Escape Room/Set Game View hint (QHD 2560x1440)", priority = 20)]
@@ -203,21 +203,40 @@ namespace EscapeRoom.EditorTools
             shell.SetParent(r.Root, false);
             float cx = r.CenterX;
 
+            bool server = r.Name.StartsWith("Server");
             Box("Floor", shell, new Vector3(cx, -0.05f, 0f), new Vector3(RoomW, 0.1f, RoomD), floor);
-            Box("Ceiling", shell, new Vector3(cx, RoomH + 0.05f, 0f), new Vector3(RoomW, 0.1f, RoomD), ceiling);
-            Box("Wall North", shell, new Vector3(cx, RoomH / 2f, RoomD / 2f), new Vector3(RoomW, RoomH, WallT), wall);
-            Box("Wall South", shell, new Vector3(cx, RoomH / 2f, -RoomD / 2f), new Vector3(RoomW, RoomH, WallT), wall);
-            if (outerWest) Box("Wall West", shell, new Vector3(r.XMin, RoomH / 2f, 0f), new Vector3(WallT, RoomH, RoomD + WallT), wall);
-            if (outerEast) Box("Wall East", shell, new Vector3(r.XMax, RoomH / 2f, 0f), new Vector3(WallT, RoomH, RoomD + WallT), wall);
+            HideFromTop(Box("Ceiling", shell, new Vector3(cx, RoomH + 0.05f, 0f), new Vector3(RoomW, 0.1f, RoomD), ceiling));
+            WallWithCap("Wall North", shell, new Vector3(cx, RoomH / 2f, RoomD / 2f), new Vector3(RoomW, RoomH, WallT), wall);
+            // The lab's south wall has the exit door in it.
+            float? exit = server ? null : ExitDoorX;
+            if (exit.HasValue) SouthWallWithDoor(shell, r, exit.Value, wall);
+            else WallWithCap("Wall South", shell, new Vector3(cx, RoomH / 2f, -RoomD / 2f), new Vector3(RoomW, RoomH, WallT), wall);
+            if (outerWest) WallWithCap("Wall West", shell, new Vector3(r.XMin, RoomH / 2f, 0f), new Vector3(WallT, RoomH, RoomD + WallT), wall);
+            if (outerEast) WallWithCap("Wall East", shell, new Vector3(r.XMax, RoomH / 2f, 0f), new Vector3(WallT, RoomH, RoomD + WallT), wall);
 
-            // Skirting board for a bit of detail.
-            var skirt = r.Name.StartsWith("Server") ? _metal : _doorFrame;
+            // Skirting boards on every inner wall face (not across the door in the divider).
+            var skirt = server ? _metal : _doorFrame;
             float inZ = RoomD / 2f - WallT / 2f - 0.01f;
-            Box("Skirting N", shell, new Vector3(cx, 0.05f, inZ), new Vector3(RoomW, 0.1f, 0.02f), skirt);
-            Box("Skirting S", shell, new Vector3(cx, 0.05f, -inZ), new Vector3(RoomW, 0.1f, 0.02f), skirt);
+            float innerLen = RoomW - WallT;
+            float innerCx = cx;   // each room has one outer wall and the divider, both WallT / 2 deep on the inside
+            Box("Skirting N", shell, new Vector3(cx, 0.06f, inZ), new Vector3(RoomW, 0.12f, 0.02f), skirt);
+            StripAlongX("Skirting S", shell, r.XMin, r.XMax, 0.06f, -inZ, 0.12f, 0.02f, skirt, exit);
+            float outerX = outerWest ? r.XMin + WallT / 2f + 0.01f : r.XMax - WallT / 2f - 0.01f;
+            Box("Skirting Outer", shell, new Vector3(outerX, 0.06f, 0f), new Vector3(0.02f, 0.12f, RoomD - WallT), skirt);
+
+            if (!server)
+            {
+                // Lab: two-tone walls - a calm painted band on the lower part with a wooden rail on top.
+                const float bandH = 0.9f;
+                Box("Wall Band N", shell, new Vector3(innerCx, bandH / 2f, inZ - 0.005f), new Vector3(innerLen, bandH, 0.01f), _labBand);
+                StripAlongX("Wall Band S", shell, innerCx - innerLen / 2f, innerCx + innerLen / 2f, bandH / 2f, -inZ + 0.005f, bandH, 0.01f, _labBand, exit);
+                Box("Wall Band Outer", shell, new Vector3(outerX + (outerWest ? 0.005f : -0.005f), bandH / 2f, 0f), new Vector3(0.01f, bandH, RoomD - WallT), _labBand);
+                Box("Rail N", shell, new Vector3(innerCx, bandH, inZ - 0.015f), new Vector3(innerLen, 0.04f, 0.03f), _wood);
+                StripAlongX("Rail S", shell, innerCx - innerLen / 2f, innerCx + innerLen / 2f, bandH, -inZ + 0.015f, 0.04f, 0.03f, _wood, exit);
+                Box("Rail Outer", shell, new Vector3(outerX + (outerWest ? 0.015f : -0.015f), bandH, 0f), new Vector3(0.03f, 0.04f, RoomD - WallT), _wood);
+            }
 
             // Ceiling lamps + lights.
-            bool server = r.Name.StartsWith("Server");
             var lampMat = server ? _lampBlue : _lampWhite;
             var lights = new GameObject("Lights").transform;
             lights.SetParent(r.Root, false);
@@ -227,6 +246,7 @@ namespace EscapeRoom.EditorTools
                 // and the far one has a short range. That keeps each room's light inside the room.
                 bool nearDivider = server ? i < 0 : i > 0;
                 var lamp = Box("Ceiling Lamp", lights, new Vector3(cx + i * 1.4f, RoomH - 0.02f, 0f), new Vector3(1.2f, 0.04f, 0.5f), lampMat);
+                HideFromTop(lamp);
                 var l = PointLight("Lamp Light", lights, new Vector3(cx + i * 1.4f, RoomH - 0.7f, 0f),
                     server ? new Color(0.65f, 0.8f, 1f) : new Color(1f, 0.96f, 0.9f), server ? 1.7f : 2.3f, nearDivider ? 9f : 5.5f);
                 l.shadows = nearDivider ? LightShadows.Soft : LightShadows.None;
@@ -247,15 +267,68 @@ namespace EscapeRoom.EditorTools
             eLamp.GetComponent<Renderer>().enabled = false;
         }
 
+        /// <summary>A strip along X (skirting, band, rail) from x0 to x1, with a gap for a door centred at gapX.</summary>
+        static void StripAlongX(string name, Transform parent, float x0, float x1, float y, float z, float h, float d, Material mat, float? gapX)
+        {
+            if (!gapX.HasValue)
+            {
+                Box(name, parent, new Vector3((x0 + x1) / 2f, y, z), new Vector3(x1 - x0, h, d), mat);
+                return;
+            }
+            float g0 = gapX.Value - DoorW / 2f - 0.08f, g1 = gapX.Value + DoorW / 2f + 0.08f;   // door + frame
+            if (g0 > x0) Box(name + " A", parent, new Vector3((x0 + g0) / 2f, y, z), new Vector3(g0 - x0, h, d), mat);
+            if (x1 > g1) Box(name + " B", parent, new Vector3((g1 + x1) / 2f, y, z), new Vector3(x1 - g1, h, d), mat);
+        }
+
+        /// <summary>The lab's south (outer) wall with the exit door: wall pieces around the opening, a frame, the
+        /// door (opens outwards, Door component - call Open() when the players have escaped) and a green EXIT sign.</summary>
+        static void SouthWallWithDoor(Transform shell, Room r, float doorX, Material wall)
+        {
+            float z = -RoomD / 2f;
+            float x0 = r.XMin, x1 = r.XMax;
+            float o0 = doorX - DoorW / 2f, o1 = doorX + DoorW / 2f;
+            WallWithCap("Wall South A", shell, new Vector3((x0 + o0) / 2f, RoomH / 2f, z), new Vector3(o0 - x0, RoomH, WallT), wall);
+            WallWithCap("Wall South B", shell, new Vector3((o1 + x1) / 2f, RoomH / 2f, z), new Vector3(x1 - o1, RoomH, WallT), wall);
+            WallWithCap("Wall South Lintel", shell, new Vector3(doorX, DoorH + (RoomH - DoorH) / 2f, z), new Vector3(DoorW, RoomH - DoorH, WallT), wall);
+            Box("Exit Threshold", shell, new Vector3(doorX, 0.005f, z), new Vector3(DoorW, 0.01f, WallT), _metal);
+
+            // Frame around the opening.
+            float frameD = WallT + 0.04f;
+            Box("Exit Frame Left", shell, new Vector3(o0 - 0.04f, DoorH / 2f, z), new Vector3(0.08f, DoorH, frameD), _doorFrame);
+            Box("Exit Frame Right", shell, new Vector3(o1 + 0.04f, DoorH / 2f, z), new Vector3(0.08f, DoorH, frameD), _doorFrame);
+            Box("Exit Frame Top", shell, new Vector3(doorX, DoorH + 0.04f, z), new Vector3(DoorW + 0.16f, 0.08f, frameD), _doorFrame);
+
+            // Door: hinge on the west side, panel towards +X; Door turns it +Y, which swings it outwards (-Z).
+            var doorRoot = new GameObject("Exit Door");
+            doorRoot.transform.SetParent(shell, false);
+            var hinge = new GameObject("Hinge").transform;
+            hinge.SetParent(doorRoot.transform, false);
+            hinge.localPosition = new Vector3(o0, 0f, z);
+            Box("Door Panel", hinge, new Vector3(DoorW / 2f, DoorH / 2f, 0f), new Vector3(DoorW - 0.02f, DoorH - 0.02f, 0.06f), _door);
+            Box("Push Bar", hinge, new Vector3(DoorW / 2f, 1.0f, 0.06f), new Vector3(DoorW - 0.3f, 0.05f, 0.05f), _metal);
+            Box("Handle Outside", hinge, new Vector3(DoorW - 0.15f, 1.05f, -0.06f), new Vector3(0.16f, 0.04f, 0.04f), _metal);
+            var door = doorRoot.AddComponent<Door>();
+            door.hinge = hinge;
+
+            // Green EXIT sign above the door, on the inside.
+            float inZ = z + WallT / 2f;
+            Box("Exit Sign", shell, new Vector3(doorX, DoorH + 0.45f, inZ + 0.04f), new Vector3(0.6f, 0.22f, 0.06f), _ledGreen);
+            Box("Exit Sign Back", shell, new Vector3(doorX, DoorH + 0.45f, inZ + 0.01f), new Vector3(0.66f, 0.28f, 0.02f), _darkPlastic);
+        }
+
         static GameObject BuildDividerAndDoor(Transform parent)
         {
             var div = new GameObject("Divider Wall").transform;
             div.SetParent(parent, false);
 
-            // Two thin layers so each side keeps its room colour. Door opening is centred at z = 0.
+            // Two layers so each side keeps its room colour. Door opening is centred at z = 0.
             float half = WallT / 2f;
             DividerLayer(div, -half / 2f, half, _labWall, "Lab Side");
             DividerLayer(div, half / 2f, half, _srvWall, "Server Side");
+            // Dark cap on top, like the outer walls (the door opening stays open below the lintel).
+            Box("Divider Cap", div, new Vector3(0f, RoomH + 0.01f, 0f), new Vector3(WallT, 0.02f, RoomD - WallT), _wallCap);
+            // Threshold strip in the doorway.
+            Box("Threshold", div, new Vector3(0f, 0.005f, 0f), new Vector3(WallT, 0.01f, DoorW), _metal);
 
             // Frame around the opening.
             float frameT = WallT + 0.04f;
@@ -315,18 +388,16 @@ namespace EscapeRoom.EditorTools
             OnWall("Poster printer.fbx", "Poster Printer", r, Wall.West, 0.7f, 0f, 1.6f, Fit.Longest);
             var poster2 = OnWall("Poster2.fbx", "Poster 2", r, Wall.West, -1.8f, 1.3f, 0.9f, Fit.Longest);
 
-            // South wall: closet, whiteboard, shelf, bin.
-            OnWall("Closet.fbx", "Closet", r, Wall.South, -5.0f, 0f, 2.0f, Fit.Height);
+            // South wall: the exit door (in the shell, at ExitDoorX), whiteboard, closet (where the shelf used to be).
             Whiteboard(r, -2.9f);
-            OnWall("shelf.fbx", "Shelf", r, Wall.South, -1.0f, 0f, 1.8f, Fit.Height);
-            Floor("Bin1.fbx", "Bin", p, -1.9f, -2.5f, 0f, 0.6f, Fit.Height);
+            OnWall("Closet.fbx", "Closet", r, Wall.South, -1.0f, 0f, 2.0f, Fit.Height);
 
-            // East wall (divider with the door): poster, blue bin.
+            // East wall (divider with the door): poster.
             var poster3 = OnWall("Poster3.fbx", "Poster 3", r, Wall.East, 1.9f, 1.3f, 0.9f, Fit.Longest);
-            Floor("Bin2Blue.fbx", "Blue Bin", p, -0.5f, -2.4f, 0f, 0.6f, Fit.Height);
 
-            // Free standing armchair.
+            // Free standing armchair on a rug.
             Floor("Armchair.fbx", "Armchair", p, -5.0f, -1.0f, 60f, 1.0f, Fit.Height);
+            Box("Rug", p, new Vector3(-4.6f, 0.004f, -0.8f), new Vector3(1.8f, 0.008f, 1.3f), _rug);
 
             ApplyPosterMaterial(poster1, _posters[0]);
             ApplyPosterMaterial(poster2, _posters[1]);
@@ -363,9 +434,13 @@ namespace EscapeRoom.EditorTools
             Switchbox(r, 3.55f);
             Floor("Bin1.fbx", "Bin", p, 1.2f, -2.5f, 0f, 0.6f, Fit.Height);
 
+            // Yellow/black safety line on the floor in front of the server racks.
+            float lineX = r.XMax - WallT / 2f - 1.25f;
+            Box("Safety Line", p, new Vector3(lineX, 0.004f, 0f), new Vector3(0.08f, 0.008f, RoomD - WallT - 0.6f), _hazard);
+
             // Extra props: cable tray under the ceiling, fire extinguisher by the door.
-            Box("Cable Tray", p, new Vector3(r.CenterX + 0.3f, RoomH - 0.25f, 2.2f), new Vector3(RoomW - 1.2f, 0.08f, 0.4f), _metal);
-            Box("Cable Tray Drop", p, new Vector3(RoomW - 0.4f, RoomH - 0.6f, 2.2f), new Vector3(0.4f, 0.7f, 0.08f), _metal);
+            HideFromTop(Box("Cable Tray", p, new Vector3(r.CenterX + 0.3f, RoomH - 0.25f, 2.2f), new Vector3(RoomW - 1.2f, 0.08f, 0.4f), _metal));
+            HideFromTop(Box("Cable Tray Drop", p, new Vector3(RoomW - 0.4f, RoomH - 0.6f, 2.2f), new Vector3(0.4f, 0.7f, 0.08f), _metal));
             var ext = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             ext.name = "Fire Extinguisher";
             ext.transform.SetParent(p, false);
@@ -395,6 +470,7 @@ namespace EscapeRoom.EditorTools
             quad.transform.localPosition = new Vector3(along, 1.2f + h / 2f, z - 0.013f); // quad faces -Z = into the lab
             quad.transform.localScale = new Vector3(w, h, 1f);
             quad.GetComponent<Renderer>().sharedMaterial = _clueMat;
+            _clueRenderer = quad.GetComponent<Renderer>();
         }
 
         /// <summary>Wall switchbox with 8 knobs in the server room (puzzle 1).</summary>
@@ -680,30 +756,50 @@ namespace EscapeRoom.EditorTools
         // =====================================================================================================
         // Cameras, TUIO, primitives
 
-        static WallViewController CreateView(Room r, string name, int tangibleId, int startWall, bool left, bool audioListener)
-        {
-            var go = new GameObject(name);
-            go.transform.SetParent(r.Root, false);
-            go.transform.position = new Vector3(r.CenterX, 0f, 0f);
+        /// <summary>Objects on this layer (ceilings, ceiling lamps, cable tray) are not drawn by the top camera.</summary>
+        const int HiddenFromTopLayer = 31;
 
-            var camGo = new GameObject(r.Name + " Camera");
+        static BirdViewController CreateBirdView(Transform parent)
+        {
+            var go = new GameObject("Bird View");
+            go.transform.SetParent(parent, false);
+
+            var camGo = new GameObject("Bird View Camera");
             camGo.transform.SetParent(go.transform, false);
             var cam = camGo.AddComponent<Camera>();
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = Color.black;
-            cam.fieldOfView = 62f;
             cam.nearClipPlane = 0.05f;
-            cam.farClipPlane = 50f;
-            cam.rect = GameHUD.ViewportFor(left, BarHeight);
-            if (audioListener) camGo.AddComponent<AudioListener>();
+            cam.farClipPlane = 60f;
+            cam.cullingMask = ~(1 << HiddenFromTopLayer);
+            cam.rect = new Rect(0f, 0f, 1f, 1f); // full screen, no bar
+            camGo.AddComponent<AudioListener>();
 
-            var view = go.AddComponent<WallViewController>();
-            view.roomName = r.Name;
-            view.tangibleId = tangibleId;
+            var view = go.AddComponent<BirdViewController>();
             view.viewCamera = cam;
-            view.startWall = startWall;
-            view.ApplyCamera(startWall * 90f);
+            view.labTokenId = 3;      // see StreamingAssets/tokens.json
+            view.serverTokenId = 13;
+            view.ringTokenId = 1;
+            // The building is the box the players look into: rim = outer wall edges, camera stays between the inner faces.
+            view.boxMin = new Vector2(-RoomW - WallT / 2f, -RoomD / 2f - WallT / 2f);
+            view.boxMax = new Vector2(RoomW + WallT / 2f, RoomD / 2f + WallT / 2f);
+            view.boxTop = RoomH;
+            view.innerMin = new Vector2(-RoomW + WallT / 2f, -RoomD / 2f + WallT / 2f);
+            view.innerMax = new Vector2(RoomW - WallT / 2f, RoomD / 2f - WallT / 2f);
+            // Inside of each room (the divider at x = 0 is WallT thick) - for leaning inside a room.
+            view.rooms = new[]
+            {
+                new Rect(-RoomW + WallT / 2f, -RoomD / 2f + WallT / 2f, RoomW - WallT, RoomD - WallT),   // Main Lab
+                new Rect(WallT / 2f, -RoomD / 2f + WallT / 2f, RoomW - WallT, RoomD - WallT),            // Server Room
+            };
+            cam.fieldOfView = view.fieldOfView;
+            view.SnapToOverview();
             return view;
+        }
+
+        static void HideFromTop(GameObject go)
+        {
+            foreach (var t in go.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = HiddenFromTopLayer;
         }
 
         static TuioSessionBehaviour CreateTuioSession(Transform parent)
@@ -764,10 +860,8 @@ namespace EscapeRoom.EditorTools
         static void CreateMaterials()
         {
             _labWall = Mat("Lab Wall", new Color(0.86f, 0.87f, 0.84f));
-            _labFloor = Mat("Lab Floor", new Color(0.55f, 0.57f, 0.6f), 0.45f);
             _labCeiling = Mat("Lab Ceiling", new Color(0.92f, 0.92f, 0.92f));
             _srvWall = Mat("Server Wall", new Color(0.22f, 0.26f, 0.32f));
-            _srvFloor = Mat("Server Floor", new Color(0.16f, 0.17f, 0.19f), 0.5f);
             _srvCeiling = Mat("Server Ceiling", new Color(0.3f, 0.32f, 0.35f));
             _door = Mat("Door", new Color(0.55f, 0.36f, 0.2f), 0.35f);
             _doorFrame = Mat("Door Frame", new Color(0.3f, 0.3f, 0.32f), 0.4f);
@@ -783,6 +877,17 @@ namespace EscapeRoom.EditorTools
             _ledGreen = Mat("LED Green", new Color(0.1f, 1f, 0.2f), 0.5f, 0f, new Color(0.1f, 1f, 0.2f) * 3f);
             _lampOff = Mat("Lamp Off", new Color(0.32f, 0.33f, 0.35f), 0.4f);
             _emergencyMat = Mat("Emergency Lamp", new Color(1f, 0.15f, 0.1f), 0.5f, 0f, new Color(1f, 0.15f, 0.1f) * 2.5f);
+            _wallCap = Mat("Wall Cap", new Color(0.3f, 0.32f, 0.35f), 0.3f);
+            _ground = Mat("Ground", new Color(0.05f, 0.055f, 0.06f), 0.1f);
+            _labBand = Mat("Lab Wall Band", new Color(0.52f, 0.6f, 0.58f), 0.3f);
+            _rug = Mat("Rug", new Color(0.45f, 0.18f, 0.16f), 0.05f);
+            _hazard = TiledMat("Safety Line", StripeTexture("SafetyStripes"), new Vector2(1f, 24f), 0.3f);
+
+            // Tiled floors: lab = light vinyl tiles, server room = raised floor panels (some perforated).
+            _labFloor = TiledMat("Lab Floor", TileTexture("LabFloorTiles", new Color(0.62f, 0.64f, 0.66f), new Color(0.48f, 0.5f, 0.53f), false),
+                new Vector2(RoomW / 1.2f, RoomD / 1.2f), 0.45f);
+            _srvFloor = TiledMat("Server Floor", TileTexture("ServerFloorPanels", new Color(0.2f, 0.215f, 0.235f), new Color(0.34f, 0.36f, 0.39f), true),
+                new Vector2(RoomW / 1.2f, RoomD / 1.2f), 0.5f);
 
             // Faint emission keeps the clue and the switchbox readable while the power is out.
             _clueMat = TexMat("Clue Poster", AssetDatabase.LoadAssetAtPath<Texture2D>(PuzzleDir + "Clue1.png"), false, 0.35f);
@@ -799,6 +904,90 @@ namespace EscapeRoom.EditorTools
                 Mat("Poster C (drop image in Base Map)", new Color(0.85f, 0.3f, 0.45f), 0.2f),
             };
             AssetDatabase.SaveAssets();
+        }
+
+        /// <summary>A wall box with a thin dark cap on top - gives the crisp outline of a floor plan from above.</summary>
+        static GameObject WallWithCap(string name, Transform parent, Vector3 center, Vector3 size, Material mat)
+        {
+            var wall = Box(name, parent, center, size, mat);
+            Box(name + " Cap", parent, new Vector3(center.x, center.y + size.y / 2f + 0.01f, center.z), new Vector3(size.x, 0.02f, size.z), _wallCap);
+            return wall;
+        }
+
+        const string TexDir = MatDir + "/Textures";
+
+        /// <summary>Material with a repeating texture (tiling = repeats across one face of the box).</summary>
+        static Material TiledMat(string name, Texture2D tex, Vector2 tiling, float smoothness)
+        {
+            var m = Mat(name, Color.white, smoothness);
+            if (tex == null) return m;
+            m.SetTexture("_BaseMap", tex);
+            m.SetTextureScale("_BaseMap", tiling);
+            if (m.HasProperty("_MainTex")) { m.SetTexture("_MainTex", tex); m.SetTextureScale("_MainTex", tiling); }
+            EditorUtility.SetDirty(m);
+            return m;
+        }
+
+        /// <summary>2 x 2 floor tiles with grout lines and slightly different tones; "perforated" adds a dot grid to one panel.</summary>
+        static Texture2D TileTexture(string file, Color tile, Color grout, bool perforated)
+        {
+            const int N = 512, half = N / 2, groutPx = 5;
+            var px = new Color32[N * N];
+            var rnd = new System.Random(file.Length * 7919 + file[0]);
+            var tones = new float[4];
+            for (int i = 0; i < 4; i++) tones[i] = 0.94f + (float)rnd.NextDouble() * 0.1f;
+            for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++)
+            {
+                int tx = x % half, ty = y % half;
+                bool isGrout = tx < groutPx || ty < groutPx;
+                int q = (x / half) + 2 * (y / half);
+                Color c = tile * tones[q];
+                // Faint speckle so the tiles do not look flat.
+                c *= 0.97f + 0.06f * Mathf.PerlinNoise(x * 0.09f + q * 7f, y * 0.09f);
+                if (perforated && q == 3 && !isGrout)
+                {
+                    int gx = (tx - 24) % 18, gy = (ty - 24) % 18;
+                    bool inside = tx > 20 && tx < half - 20 && ty > 20 && ty < half - 20;
+                    if (inside && gx >= 0 && gy >= 0 && (gx - 9) * (gx - 9) + (gy - 9) * (gy - 9) < 12) c *= 0.45f;
+                }
+                if (isGrout) c = grout;
+                else if (tx < groutPx + 3 || ty < groutPx + 3) c = Color.Lerp(c, grout, 0.35f);   // bevel
+                c.a = 1f;
+                px[y * N + x] = c;
+            }
+            return SaveTexture(file, N, N, px);
+        }
+
+        /// <summary>Diagonal yellow / black warning stripes.</summary>
+        static Texture2D StripeTexture(string file)
+        {
+            const int N = 64;
+            var px = new Color32[N * N];
+            for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++)
+                px[y * N + x] = ((x + y) / (N / 2)) % 2 == 0 ? new Color32(235, 190, 30, 255) : new Color32(25, 25, 25, 255);
+            return SaveTexture(file, N, N, px);
+        }
+
+        static Texture2D SaveTexture(string file, int w, int h, Color32[] px)
+        {
+            EnsureFolder(TexDir);
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            tex.SetPixels32(px);
+            tex.Apply();
+            string path = $"{TexDir}/{file}.png";
+            File.WriteAllBytes(path, tex.EncodeToPNG());
+            Object.DestroyImmediate(tex);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            if (AssetImporter.GetAtPath(path) is TextureImporter ti)
+            {
+                ti.wrapMode = TextureWrapMode.Repeat;
+                ti.mipmapEnabled = true;
+                ti.anisoLevel = 4;
+                ti.SaveAndReimport();
+            }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
         }
 
         static Material Mat(string name, Color color, float smoothness = 0.25f, float metallic = 0f, Color? emission = null)

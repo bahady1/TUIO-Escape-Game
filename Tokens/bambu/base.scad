@@ -3,8 +3,8 @@
 //
 // Two colours: the disk (base) is printed black, everything above it (top) in the token colour.
 //   part = "all"  -> coloured preview of the whole token
-//   part = "base" -> only the black disk         (export as <token>_base_black.stl)
-//   part = "top"  -> only the coloured top layer (export as <token>_top_<colour>.stl)
+//   part = "base" -> only the black disk         (export as <object>_base_black.stl)
+//   part = "top"  -> only the coloured top layer (export as <object>_top_<colour>.stl)
 // Single-extruder printers: print "all" and pause / change filament at Z = scheibe_h (10 mm).
 
 $fn = 96;

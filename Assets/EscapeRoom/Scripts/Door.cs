@@ -3,8 +3,8 @@ using UnityEngine;
 namespace EscapeRoom
 {
     /// <summary>
-    /// The door in the middle of the wall between the lab and the server room.
-    /// Call Open() from your puzzle logic (e.g. when the keypad code is solved).
+    /// A swinging door (the exit door in the lab's south wall).
+    /// Call Open() from your puzzle logic (e.g. when the players have escaped).
     /// </summary>
     public class Door : MonoBehaviour
     {

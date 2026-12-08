@@ -14,7 +14,7 @@ namespace EscapeRoom.EditorTools
     ///
     /// Builds Assets/EscapeRoom/Scenes/EscapeRoom.unity:
     ///   - Main Lab (x -6..0) and Server Room (x 0..6), each 6 x 6 m, 3.2 m high
-    ///   - a wall between them (x = 0) with a door in the middle
+    ///   - no wall between them: one open space (lab floor west of x = 0, raised floor east of it)
     ///   - the uploaded FBX models placed in both rooms + a few extra props
     ///   - two cameras: left half of the table = lab, right half = server room
     ///   - TangibleInput (object 1 turns the lab view, object 2 the server view), TUIO session, bottom HUD
@@ -100,7 +100,6 @@ namespace EscapeRoom.EditorTools
 
             BuildShell(lab, _labFloor, _labWall, _labCeiling, outerWest: true, outerEast: false);
             BuildShell(srv, _srvFloor, _srvWall, _srvCeiling, outerWest: false, outerEast: true);
-            var door = BuildDividerAndDoor(building);
 
             FurnishLab(lab);
             FurnishServerRoom(srv);
@@ -165,8 +164,6 @@ namespace EscapeRoom.EditorTools
             tutorial.birdView = birdView;
             tutorial.posterRenderer = _clueRenderer;
 
-            door.name = "Door (Lab <-> Server Room)";
-
             EditorSceneManager.SaveScene(scene, ScenePath);
             AddSceneToBuildSettings(ScenePath);
             ConfigurePlayer();
@@ -214,11 +211,11 @@ namespace EscapeRoom.EditorTools
             if (outerWest) WallWithCap("Wall West", shell, new Vector3(r.XMin, RoomH / 2f, 0f), new Vector3(WallT, RoomH, RoomD + WallT), wall);
             if (outerEast) WallWithCap("Wall East", shell, new Vector3(r.XMax, RoomH / 2f, 0f), new Vector3(WallT, RoomH, RoomD + WallT), wall);
 
-            // Skirting boards on every inner wall face (not across the door in the divider).
+            // Skirting boards on every inner wall face (not across the exit door).
             var skirt = server ? _metal : _doorFrame;
             float inZ = RoomD / 2f - WallT / 2f - 0.01f;
             float innerLen = RoomW - WallT;
-            float innerCx = cx;   // each room has one outer wall and the divider, both WallT / 2 deep on the inside
+            float innerCx = cx;
             Box("Skirting N", shell, new Vector3(cx, 0.06f, inZ), new Vector3(RoomW, 0.12f, 0.02f), skirt);
             StripAlongX("Skirting S", shell, r.XMin, r.XMax, 0.06f, -inZ, 0.12f, 0.02f, skirt, exit);
             float outerX = outerWest ? r.XMin + WallT / 2f + 0.01f : r.XMax - WallT / 2f - 0.01f;
@@ -242,8 +239,7 @@ namespace EscapeRoom.EditorTools
             lights.SetParent(r.Root, false);
             for (int i = -1; i <= 1; i += 2)
             {
-                // Lights without shadows shine through walls, so the lamp next to the divider casts shadows
-                // and the far one has a short range. That keeps each room's light inside the room.
+                // The lamp near the middle casts shadows and has a longer range; the far one is short and unshadowed.
                 bool nearDivider = server ? i < 0 : i > 0;
                 var lamp = Box("Ceiling Lamp", lights, new Vector3(cx + i * 1.4f, RoomH - 0.02f, 0f), new Vector3(1.2f, 0.04f, 0.5f), lampMat);
                 HideFromTop(lamp);
@@ -260,7 +256,7 @@ namespace EscapeRoom.EditorTools
             _emergencyRenderers.Add(eLamp.GetComponent<Renderer>());
             var e = PointLight("Emergency Light", lights, new Vector3(cx + (server ? 0.6f : -0.6f), RoomH - 0.5f, 0f),
                 new Color(1f, 0.35f, 0.25f), 0.9f, 8f);
-            e.shadows = LightShadows.Soft; // shadows stop it shining through the divider wall
+            e.shadows = LightShadows.Soft; 
             _emergencyLights.Add(e);
             // Off in the editor (scene starts powered); PowerController switches them at runtime.
             e.enabled = false;
@@ -316,58 +312,6 @@ namespace EscapeRoom.EditorTools
             Box("Exit Sign Back", shell, new Vector3(doorX, DoorH + 0.45f, inZ + 0.01f), new Vector3(0.66f, 0.28f, 0.02f), _darkPlastic);
         }
 
-        static GameObject BuildDividerAndDoor(Transform parent)
-        {
-            var div = new GameObject("Divider Wall").transform;
-            div.SetParent(parent, false);
-
-            // Two layers so each side keeps its room colour. Door opening is centred at z = 0.
-            float half = WallT / 2f;
-            DividerLayer(div, -half / 2f, half, _labWall, "Lab Side");
-            DividerLayer(div, half / 2f, half, _srvWall, "Server Side");
-            // Dark cap on top, like the outer walls (the door opening stays open below the lintel).
-            Box("Divider Cap", div, new Vector3(0f, RoomH + 0.01f, 0f), new Vector3(WallT, 0.02f, RoomD - WallT), _wallCap);
-            // Threshold strip in the doorway.
-            Box("Threshold", div, new Vector3(0f, 0.005f, 0f), new Vector3(WallT, 0.01f, DoorW), _metal);
-
-            // Frame around the opening.
-            float frameT = WallT + 0.04f;
-            Box("Frame Left", div, new Vector3(0f, DoorH / 2f, -DoorW / 2f - 0.04f), new Vector3(frameT, DoorH, 0.08f), _doorFrame);
-            Box("Frame Right", div, new Vector3(0f, DoorH / 2f, DoorW / 2f + 0.04f), new Vector3(frameT, DoorH, 0.08f), _doorFrame);
-            Box("Frame Top", div, new Vector3(0f, DoorH + 0.04f, 0f), new Vector3(frameT, 0.08f, DoorW + 0.16f), _doorFrame);
-
-            // Door: hinge on the -Z side, panel extends towards +Z.
-            var doorRoot = new GameObject("Door");
-            doorRoot.transform.SetParent(div, false);
-            var hinge = new GameObject("Hinge").transform;
-            hinge.SetParent(doorRoot.transform, false);
-            hinge.localPosition = new Vector3(0f, 0f, -DoorW / 2f);
-            Box("Door Panel", hinge, new Vector3(0f, DoorH / 2f, DoorW / 2f), new Vector3(0.06f, DoorH - 0.02f, DoorW - 0.02f), _door);
-            Box("Handle Lab", hinge, new Vector3(-0.06f, 1.05f, DoorW - 0.15f), new Vector3(0.04f, 0.04f, 0.16f), _metal);
-            Box("Handle Server", hinge, new Vector3(0.06f, 1.05f, DoorW - 0.15f), new Vector3(0.04f, 0.04f, 0.16f), _metal);
-            Box("Window", hinge, new Vector3(0f, 1.65f, DoorW / 2f), new Vector3(0.07f, 0.4f, 0.3f), _darkPlastic);
-            var door = doorRoot.AddComponent<Door>();
-            door.hinge = hinge;
-
-            // Keypad on the lab side (puzzle device) and card reader + warning lamp on the server side.
-            Box("Keypad (Lab)", div, new Vector3(-half - 0.02f, 1.3f, -DoorW / 2f - 0.35f), new Vector3(0.04f, 0.26f, 0.18f), _darkPlastic);
-            Box("Keypad Screen", div, new Vector3(-half - 0.045f, 1.37f, -DoorW / 2f - 0.35f), new Vector3(0.01f, 0.06f, 0.14f), _ledRed);
-            Box("Card Reader (Server)", div, new Vector3(half + 0.02f, 1.3f, DoorW / 2f + 0.35f), new Vector3(0.04f, 0.2f, 0.12f), _darkPlastic);
-            var lamp = Box("Warning Lamp", div, new Vector3(half + 0.05f, DoorH + 0.3f, 0f), new Vector3(0.1f, 0.12f, 0.3f), _ledRed);
-            lamp.AddComponent<BlinkingLight>();
-
-            return doorRoot;
-        }
-
-        static void DividerLayer(Transform parent, float x, float thickness, Material mat, string name)
-        {
-            float seg = (RoomD - DoorW) / 2f;
-            float zc = DoorW / 2f + seg / 2f;
-            Box(name + " A", parent, new Vector3(x, RoomH / 2f, -zc), new Vector3(thickness, RoomH, seg), mat);
-            Box(name + " B", parent, new Vector3(x, RoomH / 2f, zc), new Vector3(thickness, RoomH, seg), mat);
-            Box(name + " Lintel", parent, new Vector3(x, DoorH + (RoomH - DoorH) / 2f, 0f), new Vector3(thickness, RoomH - DoorH, DoorW), mat);
-        }
-
         // =====================================================================================================
         // Furniture
 
@@ -392,8 +336,6 @@ namespace EscapeRoom.EditorTools
             Whiteboard(r, -2.9f);
             OnWall("Closet.fbx", "Closet", r, Wall.South, -1.0f, 0f, 2.0f, Fit.Height);
 
-            // East wall (divider with the door): poster.
-            var poster3 = OnWall("Poster3.fbx", "Poster 3", r, Wall.East, 1.9f, 1.3f, 0.9f, Fit.Longest);
 
             // Free standing armchair on a rug.
             Floor("Armchair.fbx", "Armchair", p, -5.0f, -1.0f, 60f, 1.0f, Fit.Height);
@@ -401,7 +343,6 @@ namespace EscapeRoom.EditorTools
 
             ApplyPosterMaterial(poster1, _posters[0]);
             ApplyPosterMaterial(poster2, _posters[1]);
-            ApplyPosterMaterial(poster3, _posters[2]);
         }
 
         static void FurnishServerRoom(Room r)
@@ -438,13 +379,13 @@ namespace EscapeRoom.EditorTools
             float lineX = r.XMax - WallT / 2f - 1.25f;
             Box("Safety Line", p, new Vector3(lineX, 0.004f, 0f), new Vector3(0.08f, 0.008f, RoomD - WallT - 0.6f), _hazard);
 
-            // Extra props: cable tray under the ceiling, fire extinguisher by the door.
+            // Extra props: cable tray under the ceiling, fire extinguisher by the south wall.
             HideFromTop(Box("Cable Tray", p, new Vector3(r.CenterX + 0.3f, RoomH - 0.25f, 2.2f), new Vector3(RoomW - 1.2f, 0.08f, 0.4f), _metal));
             HideFromTop(Box("Cable Tray Drop", p, new Vector3(RoomW - 0.4f, RoomH - 0.6f, 2.2f), new Vector3(0.4f, 0.7f, 0.08f), _metal));
             var ext = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             ext.name = "Fire Extinguisher";
             ext.transform.SetParent(p, false);
-            ext.transform.localPosition = new Vector3(0.3f, 0.3f, -1.4f);
+            ext.transform.localPosition = new Vector3(0.5f, 0.3f, -RoomD / 2f + WallT / 2f + 0.2f);
             ext.transform.localScale = new Vector3(0.16f, 0.3f, 0.16f);
             ext.GetComponent<Renderer>().sharedMaterial = _red;
         }
@@ -786,7 +727,7 @@ namespace EscapeRoom.EditorTools
             view.boxTop = RoomH;
             view.innerMin = new Vector2(-RoomW + WallT / 2f, -RoomD / 2f + WallT / 2f);
             view.innerMax = new Vector2(RoomW - WallT / 2f, RoomD / 2f - WallT / 2f);
-            // Inside of each room (the divider at x = 0 is WallT thick) - for leaning inside a room.
+            // Each half of the open space (lab / server room) - for leaning inside one of them.
             view.rooms = new[]
             {
                 new Rect(-RoomW + WallT / 2f, -RoomD / 2f + WallT / 2f, RoomW - WallT, RoomD - WallT),   // Main Lab

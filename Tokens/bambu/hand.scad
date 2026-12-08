@@ -1,52 +1,31 @@
-// Token 4 - Hand for collecting items (YELLOW) - v1 ORIGINAL (the favourite version).
-// Wrist pillar, hand exactly as in hand.glb: no fingertip extensions.
-// Shape: the grabbing hand from hand.glb, palm down, as if reaching for an item.
-// The lowest fingertips, the thumb tip and the wrist touch the disk; the palm arches above it.
-// No rim (not a turning token).
-//
-// hand_source.stl is hand.glb converted with tools/glb_to_stl.ps1
-// (seam vertices welded, open wrist end capped -> closed solid that OpenSCAD can combine).
-include <tokens_common.scad>
+// Hand token - SIMPLE, FLAT version (YELLOW on the black 60 mm disk): an open hand outline (palm, four
+// rounded fingers, thumb), raised 3 mm like the pictograms on the other tokens. Sticker under the disk.
+include <base.scad>
 
-hand_scale = 1.9;              // source is ~21.6 x 14.4 units -> ~41 x 27 mm on the 60 mm disk
-hand_drehung = 0;              // turn the hand on the disk (degrees)
+hand_h  = motiv_h;   // 3 mm, same as the other pictograms
+hs      = 1.0;       // scale of the hand outline
 
-// Measured on hand_source.stl (source units):
-src_mitte    = [0.49, 14.23];  // centre of the footprint (x, y)
-src_boden    = -4.27;          // lowest point = thumb / finger tips
-einsinken    = 0.25;           // tips sink this far into the disk -> small flat contact pads (~0.5 mm)
-wrist_y      = [3.4, 5.6];     // wrist end of the hand (y range) that becomes the stand
+module kapsel(p1, p2, d) hull() { translate(p1) circle(d = d, $fn = 48); translate(p2) circle(d = d, $fn = 48); }
 
-module hand_src() import("hand_source.stl", convexity = 10);
-
-// Slice of the wrist, used to build the stand under it.
-module wrist_slice() {
-    intersection() {
-        hand_src();
-        translate([-20, wrist_y[0] - 1, -20]) cube([40, wrist_y[1] - wrist_y[0] + 1, 40]);
+module hand2d() {
+    scale(hs) translate([1.5, -2]) offset(r = 0.8) offset(delta = -0.8) union() {
+        // palm, a bit narrower at the wrist
+        hull() {
+            translate([-6, -12]) circle(d = 6, $fn = 48);
+            translate([ 6, -12]) circle(d = 6, $fn = 48);
+            translate([-9.5, 3]) circle(d = 6, $fn = 48);
+            translate([ 9.5, 3]) circle(d = 6, $fn = 48);
+        }
+        // fingers: [x at the knuckle, length, spread]
+        for (f = [[-9, 11, -1.5], [-3, 14, -0.5], [3, 15, 0.5], [9, 12, 1.5]])
+            kapsel([f[0], 4], [f[0] + f[2], 4 + f[1]], 5);
+        // thumb
+        kapsel([-8, -6], [-17, 3], 5.6);
+        // wrist
+        hull() { translate([-5, -17]) square([10, 1]); translate([-6, -12]) circle(d = 6, $fn = 48); translate([6, -12]) circle(d = 6, $fn = 48); }
     }
-}
-
-// Hand in source units, contact plane at z = 0, everything below cut off.
-module hand_on_plane() {
-    intersection() {
-        translate([-15, -15, 0]) cube([30, 30, 20]);
-        translate([-src_mitte[0], -src_mitte[1], -(src_boden + einsinken)])
-            union() {
-                hand_src();
-                // Forearm stand: the wrist continues straight down to the disk.
-                hull() {
-                    wrist_slice();
-                    translate([0, 0, -10]) wrist_slice();
-                }
-            }
-    }
-}
-
-module hand3d() {
-    rotate(hand_drehung) scale(hand_scale) hand_on_plane();
 }
 
 token(GELB, gezahnt = false) {
-    hand3d();
+    linear_extrude(hand_h) hand2d();
 }

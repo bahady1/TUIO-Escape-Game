@@ -13,9 +13,9 @@ namespace EscapeRoom
     /// Hands-on training after the story, before the timer starts. For every token the room is blurred
     /// except one glowing spot that shows exactly where to put it; once the token is there the blur clears
     /// and the players try what it does:
-    ///   1. GREEN token  -> turn it: the view turns to the east / west walls
-    ///   2. BLUE token   -> turn it: the view turns to the north / south walls
-    ///   3. RING on the clue poster -> turn it: the camera moves towards the poster; turn back to move away
+    ///   1. X token (green) -> turn it: the view turns to the east / west walls
+    ///   2. Y token (blue)  -> turn it: the view turns to the north / south walls
+    ///   3. EYE on the clue poster -> turn it: the camera moves towards the poster; turn back to move away
     ///   4. HAND token   -> hold it still: a ring fills (this is how things are opened)
     ///   5. HINT token   -> a hint appears next to it; lift it to hide the hint
     /// Then a tap starts the game and the timer. Game master: Space skips the current step.
@@ -137,30 +137,30 @@ namespace EscapeRoom
 
             // 1. green token
             Step = 1;
-            yield return PlaceToken(LabId, greenColor, "GREEN", () => Spot(greenSpot), 1);
+            yield return PlaceToken(LabId, greenColor, "X", () => Spot(greenSpot), 1);
             float startX = birdView != null ? birdView.Lean.x : 0f;
-            Show(1, "GREEN TOKEN", greenColor, "Turn it to look at the east and west walls.");
+            Show(1, "X TOKEN", greenColor, "Turn it to look at the east and west walls.");
             yield return WaitUntilDone(() => birdView == null ? 1f : Mathf.Abs(birdView.Lean.x - startX) / leanGoal);
             yield return Done("Nice!");
 
             // 2. blue token
             Step = 2;
-            yield return PlaceToken(ServerId, blueColor, "BLUE", () => Spot(blueSpot), 2);
+            yield return PlaceToken(ServerId, blueColor, "Y", () => Spot(blueSpot), 2);
             float startY = birdView != null ? birdView.Lean.y : 0f;
-            Show(2, "BLUE TOKEN", blueColor, "Turn it to look at the north and south walls.");
+            Show(2, "Y TOKEN", blueColor, "Turn it to look at the north and south walls.");
             yield return WaitUntilDone(() => birdView == null ? 1f : Mathf.Abs(birdView.Lean.y - startY) / leanGoal);
             yield return Done("Great!");
 
             // 3. ring on the clue poster
             Step = 3;
             if (birdView != null) birdView.ResetView();   // the poster is easy to find from the top view
-            yield return PlaceToken(RingId, yellowColor, "RING", PosterSpot, 3, "on the poster in the circle");
-            Show(3, "RING", yellowColor, "Turn it clockwise to move up to the poster.");
+            yield return PlaceToken(RingId, yellowColor, "EYE", PosterSpot, 3, "on the poster in the circle");
+            Show(3, "EYE", yellowColor, "Turn it clockwise to move up to the poster.");
             yield return WaitUntilDone(() => birdView == null ? 1f : birdView.Zoom01 / ringZoomGoal);
             yield return Done("First clue found!");
             if (birdView != null)
             {
-                Show(3, "RING", yellowColor, "Turn it back to move away again.");
+                Show(3, "EYE", yellowColor, "Turn it back to move away again.");
                 float peak = Mathf.Max(birdView.Zoom01, ringBackGoal + 0.05f);
                 yield return WaitUntilDone(() => (peak - birdView.Zoom01) / (peak - ringBackGoal));
                 yield return Done("Perfect!");
@@ -225,7 +225,7 @@ namespace EscapeRoom
         /// <summary>Blurs the room except the spot, and waits until the token is on the table.</summary>
         IEnumerator PlaceToken(int id, Color color, string name, Func<Vector2> spot, int step, string where = "in the circle")
         {
-            bool ring = name == "RING";
+            bool ring = name == "EYE";   // "Put the EYE ..." (no "token")
             Show(step, ring ? name : name + " TOKEN", color,
                 $"Put the <color=#{Hex(color)}><b>{name}</b></color>{(ring ? "" : " token")} {where}.");
             SetBarVisible(false);

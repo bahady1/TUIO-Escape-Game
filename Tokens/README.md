@@ -1,5 +1,37 @@
 # LAB 24 – TUIO tokens (OpenSCAD)
 
+## New designs (December 2026)
+
+| Token | File | Colours | Sticker | Used for |
+|---|---|---|---|---|
+| **X** (view east / west) | `token_view_x.scad` | black disk + green X, side arrows, gear rim | under the disk | was the lab token (ID 3) |
+| **Y** (view north / south) | `token_view_y.scad` | black disk + blue Y, up/down arrows, gear rim | under the disk | was the server token (ID 13) |
+| **Eye** (replaces the ring) | `token_eye.scad` | yellow lids, lashes, solid iris + **black pupil** | under the **iris** (Ø 50) | was the ring (ID 1) |
+| **Key** (house key, no base) | `token_key_plain.scad` | yellow, one piece | under the **head** (58 x 76) | key (ID 11) |
+| **Hand, simple** (flat) | `token_hand_simple.scad` | black disk + flat yellow open hand | under the disk | hand (ID 15) |
+| **Hand** (November hand, upside down, flat back) | `token_hand_flipped.scad` | black disk + yellow 3D hand | under the disk | hand (ID 15) |
+
+- **Eye**: 90 x 55 mm (with the lashes), 10 mm high, the pupil 11 mm. Almond-shaped lid band with 7 lashes,
+  a **solid** iris circle with engraved fibre lines, a black pupil with an **empty** highlight (a 2 mm deep
+  pocket, not a through hole). The iris circle is solid all the way, so the 48 mm sticker goes under the
+  centre of the eye. Two colours: `stl/token_eye_base_black.stl` (pupil) + `stl/token_eye_top_yellow.stl`.
+  Note: the white of the eye (left / right of the iris) is open, but the iris itself now covers the table.
+- **Key**: a normal house (cylinder) key, about 155 x 58 mm, 6 mm high, flat bottom: oval head, a blade
+  with two grooves, five cuts on the lower edge and an angled tip. The 18 mm key-ring **hole is in the centre
+  of the head**; the 48 mm sticker goes under the head, centred on the hole, and covers it from below
+  (shown as a ghost disk in the OpenSCAD preview). Cuts: `schnitte`. `stl/token_key_plain_yellow.stl`.
+- **X / Y**: same 60 mm disk and gear rim as before, the pictogram is a bold letter with arrows that show
+  which way the view moves.
+- **Hand, simple**: a flat open-hand outline (palm, four fingers, thumb), 3 mm raised on the 60 mm disk,
+  like the pictograms on the other tokens. 13 mm high in total.
+- **Hand**: the November grabbing hand (from `hand.glb`) **turned upside down**: it lies on its back with
+  the palm and the curled fingers facing up. No wrist stand; the back of the hand is cut **flat** (`flach`)
+  and sits on the 60 mm disk. About 41 x 27 mm, ~11 mm high. `hand_drehung` turns it on the disk.
+- STLs are in `stl/` (`*_base_black`, `*_top_<colour>`, `*_single_extruder`), previews in `preview/`.
+  The sticker IDs do not change (`TOKEN_IDS.md`). The older designs below are kept for reference.
+
+## Older designs
+
 Four 3D-printed tokens for the escape room. Size follows `kompass_scheibe_nis_v10.scad`:
 **60 mm round disk, 10 mm high**, coloured pictogram/rim raised **3 mm** on top (the 3D hand ~16 mm).
 

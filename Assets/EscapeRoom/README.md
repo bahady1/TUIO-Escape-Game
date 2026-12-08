@@ -7,8 +7,8 @@
 - Game view: add a fixed resolution of **2560 x 1440**. Player builds start at 2560x1440 full screen.
 
 ## Layout and camera
-Main Lab (x -6..0) and Server Room (x 0..6), separated by a wall at x = 0 with a door in the middle
-(`Door` component, call `Open()`).
+Main Lab (x -6..0) and Server Room (x 0..6) are **one open space** - there is no wall between them any more
+(the lab's light vinyl floor ends at x = 0, where the server room's raised floor starts).
 
 **Exit door:** in the lab's south (outer) wall, at the west end (`ExitDoorX` = -4.9 in the builder), with a frame,
 a push bar and a green EXIT sign above it. It is the way out of the game: the `Exit Door` object (under
@@ -17,8 +17,7 @@ The lab's south wall now has (west to east): exit door, whiteboard, closet. The 
 
 Look: 40 cm thick walls with a dark cap on top (a clear floor-plan outline from above), tiled floors (lab:
 light vinyl tiles, server room: raised-floor panels, some perforated), skirting boards, a two-tone lab wall
-with a wooden rail, a rug under the armchair, a yellow/black safety line in front of the server racks, a metal
-threshold in the doorway and dark ground around the building. Floor textures are generated into
+with a wooden rail, a rug under the armchair, a yellow/black safety line in front of the server racks, and dark ground around the building. Floor textures are generated into
 `Materials/Textures` by the builder.
 
 One **bird's-eye camera** (`Game > Bird View`, `BirdViewController`) shows both rooms and fills the
@@ -34,9 +33,9 @@ building is never shown. **Lifting** a lean token off the table glides the view 
 
 | Token | Turn it to … |
 |---|---|
-| **Lab token** (green) | look towards the **east / west** wall (e.g. the server racks / the poster printer) |
-| **Server token** (blue) | look towards the **north / south** wall (e.g. the 3D printer / the closets). Turn both to look into a corner or along a wall. |
-| **Ring** | put it on what you want to see and turn it clockwise: the camera **travels towards that thing** (a real camera move, not a lens zoom) – it stays under the ring and grows. Turn back to travel back. |
+| **X token** (green) | look towards the **east / west** wall (e.g. the server racks / the poster printer) |
+| **Y token** (blue) | look towards the **north / south** wall (e.g. the 3D printer / the closets). Turn both to look into a corner or along a wall. |
+| **Eye** (replaces the ring) | put it on what you want to see and turn it clockwise: the camera **travels towards that thing** (a real camera move, not a lens zoom) – it stays under the eye and grows. Turn back to travel back. |
 
 To read something on a wall: lean towards that wall, put the ring on the thing, turn the ring.
 
@@ -44,9 +43,8 @@ To read something on a wall: lean towards that wall, put the ring on the thing, 
 lean the head comes even lower (`Deep Lean Height`) for a flatter, more face-on look at the wall.
 
 **Room mode:** once the ring has moved the camera about **1.2x closer** into one room (`Room Zoom` = 0.2), the
-lean tokens work **inside that room**: the head is above that room and the joystick looks at that room's own four
-walls (in the lab: the 3D printer and clue poster on the north wall, the poster printer on the west wall, the
-divider; in the server room: the racks, the switchbox, the closets). Turning the ring back out of the room
+lean tokens work **inside that room**: the head is above that room and the joystick looks at that room's own
+walls (in the lab: the 3D printer and clue poster on the north wall, the poster printer on the west wall; in the server room: the racks, the switchbox, the closets). Turning the ring back out of the room
 returns to the whole building. Settings: `Room Zoom`, `Room Eye Distance`, `Room Max Fov`, and `Rooms` (inside of
 each room, set by the builder).
 
@@ -79,9 +77,9 @@ rectangle (`Box Min / Max`, `Box Top`, `Inner Min / Max`) is set by the builder 
    soon as the token is on the table the blur clears and **one short line** says what to do. The instructions
    are plain text, no boxes, shown at **both long sides** of the table (the top copy is turned around), with
    a thin line that fills up as they do it:
-   1. **green** token -> turn it until you have leaned left / right far enough (`Lean Goal`);
-   2. **blue** token -> turn it until you have leaned up / down far enough;
-   3. **ring** -> the circle sits on the **clue poster**; turn the ring until the camera has moved close to the
+   1. **X** token (green) -> turn it until you have leaned left / right far enough (`Lean Goal`);
+   2. **Y** token (blue) -> turn it until you have leaned up / down far enough;
+   3. **eye** -> the circle sits on the **clue poster**; turn the eye until the camera has moved close to the
       poster (`Ring Zoom Goal`, the first clue), then turn it back to move away (`Ring Back Goal`);
    4. **hand** token -> hold it still until the ring around it is full (how things are opened);
    5. **hint** token -> a practice hint appears next to it; lift it to hide it.

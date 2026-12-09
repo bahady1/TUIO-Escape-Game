@@ -4,12 +4,12 @@
 
 | Token | File | Colours | Sticker | Used for |
 |---|---|---|---|---|
-| **X** (view east / west) | `token_view_x.scad` | black disk + green X, side arrows, gear rim | under the disk | was the lab token (ID 3) |
-| **Y** (view north / south) | `token_view_y.scad` | black disk + blue Y, up/down arrows, gear rim | under the disk | was the server token (ID 13) |
+| **X** (view east / west) | `token_view_x.scad` | black disk + green X, side arrows, gear rim | under the disk | was the lab token (ID 5) |
+| **Y** (view north / south) | `token_view_y.scad` | black disk + blue Y, up/down arrows, gear rim | under the disk | was the server token (ID 7) |
 | **Eye** (replaces the ring) | `token_eye.scad` | yellow lids, lashes, solid iris + **black pupil** | under the **iris** (Ø 50) | was the ring (ID 1) |
-| **Key** (house key, no base) | `token_key_plain.scad` | yellow, one piece | under the **head** (58 x 76) | key (ID 11) |
-| **Hand, simple** (flat) | `token_hand_simple.scad` | black disk + flat yellow open hand | under the disk | hand (ID 15) |
-| **Hand** (November hand, upside down, flat back) | `token_hand_flipped.scad` | black disk + yellow 3D hand | under the disk | hand (ID 15) |
+| **Key** (house key, no base) | `token_key_plain.scad` | yellow, one piece | under the **head** (58 x 76) | key (ID 4) |
+| **Hand, simple** (flat) | `token_hand_simple.scad` | black disk + flat yellow open hand | under the disk | hand (ID 6) |
+| **Hand** (November hand, upside down, flat back) | `token_hand_flipped.scad` | black disk + yellow 3D hand | under the disk | hand (ID 6) |
 
 - **Eye**: 90 x 55 mm (with the lashes), 10 mm high, the pupil 11 mm. Almond-shaped lid band with 7 lashes,
   a **solid** iris circle with engraved fibre lines, a black pupil with an **empty** highlight (a 2 mm deep
@@ -28,7 +28,7 @@
   the palm and the curled fingers facing up. No wrist stand; the back of the hand is cut **flat** (`flach`)
   and sits on the 60 mm disk. About 41 x 27 mm, ~11 mm high. `hand_drehung` turns it on the disk.
 - STLs are in `stl/` (`*_base_black`, `*_top_<colour>`, `*_single_extruder`), previews in `preview/`.
-  The sticker IDs do not change (`TOKEN_IDS.md`). The older designs below are kept for reference.
+  The sticker IDs are listed in `TOKEN_IDS.md` (X 5, Y 7, eye 1, key 4, hand 6). The older designs below are kept for reference.
 
 ## Older designs
 

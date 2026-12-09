@@ -30,7 +30,7 @@ namespace EscapeRoom
         public float worldKnobTravel = 0.07f;
 
         [Header("Tokens (overridden by StreamingAssets/tokens.json)")]
-        public int handTokenId = 15;
+        public int handTokenId = 6;
         public int ringTokenId = 1;
 
         [Header("Getting in with the hand")]

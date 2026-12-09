@@ -81,10 +81,10 @@ namespace EscapeRoom
         Vector2 _hole = new(0.5f, 0.5f);
         float _holeRadius = 1.5f, _holeTarget = 1.5f, _blurOpacity, _blurOpacityTarget;
 
-        int LabId => birdView != null ? birdView.labTokenId : 3;
-        int ServerId => birdView != null ? birdView.serverTokenId : 13;
+        int LabId => birdView != null ? birdView.labTokenId : 5;
+        int ServerId => birdView != null ? birdView.serverTokenId : 7;
         int RingId => birdView != null ? birdView.ringTokenId : 1;
-        int HandId { get { var p = FindAnyObjectByType<SwitchPuzzle>(); return p != null ? p.handTokenId : 15; } }
+        int HandId { get { var p = FindAnyObjectByType<SwitchPuzzle>(); return p != null ? p.handTokenId : 6; } }
         int HintId => GameHUD.Instance != null ? GameHUD.Instance.hintTokenId : 20;
 
         void Awake()

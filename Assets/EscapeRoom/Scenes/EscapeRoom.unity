@@ -3454,10 +3454,10 @@ MonoBehaviour:
   tapDedupePixels: 90
   mouseIgnoreAfterTouchSeconds: 0.5
   enableSimulation: 1
-  leftSimulatedId: 3
-  rightSimulatedId: 13
+  leftSimulatedId: 5
+  rightSimulatedId: 7
   ringSimulatedId: 1
-  handSimulatedId: 15
+  handSimulatedId: 6
   hintSimulatedId: 20
   simulatedKeyStep: 30
   simulatedWheelStep: 20
@@ -7748,7 +7748,7 @@ MonoBehaviour:
   - {fileID: 1552462508}
   - {fileID: 873691438}
   worldKnobTravel: 0.07014613
-  handTokenId: 15
+  handTokenId: 6
   ringTokenId: 1
   minZoomToEnter: 0.35
   frontReach: 0.7
@@ -15053,8 +15053,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EscapeRoom.BirdViewController
   viewCamera: {fileID: 1571053876}
-  labTokenId: 3
-  serverTokenId: 13
+  labTokenId: 5
+  serverTokenId: 7
   ringTokenId: 1
   degreesPerMeter: 40
   invertX: 0

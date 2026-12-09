@@ -27,8 +27,8 @@ namespace EscapeRoom
         public Camera viewCamera;
 
         [Header("Tokens (overridden by StreamingAssets/tokens.json)")]
-        public int labTokenId = 3;
-        public int serverTokenId = 13;
+        public int labTokenId = 5;
+        public int serverTokenId = 7;
         public int ringTokenId = 1;
 
         [Header("The box (world metres; set by the builder)")]

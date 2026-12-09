@@ -144,7 +144,7 @@ namespace EscapeRoom.EditorTools
             puzzle.panelFace = _switchFace;
             puzzle.worldKnobs = _switchKnobs;
             puzzle.worldKnobTravel = SwitchTravelLocal;
-            puzzle.handTokenId = 15;   // see StreamingAssets/tokens.json
+            puzzle.handTokenId = 6;   // see StreamingAssets/tokens.json
             puzzle.ringTokenId = 1;
 
             var musicGo = new GameObject("Background Music");
@@ -718,8 +718,8 @@ namespace EscapeRoom.EditorTools
 
             var view = go.AddComponent<BirdViewController>();
             view.viewCamera = cam;
-            view.labTokenId = 3;      // see StreamingAssets/tokens.json
-            view.serverTokenId = 13;
+            view.labTokenId = 5;      // see StreamingAssets/tokens.json
+            view.serverTokenId = 7;
             view.ringTokenId = 1;
             // The building is the box the players look into: rim = outer wall edges, camera stays between the inner faces.
             view.boxMin = new Vector2(-RoomW - WallT / 2f, -RoomD / 2f - WallT / 2f);

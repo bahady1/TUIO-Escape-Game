@@ -128,7 +128,7 @@ Timer length, hint lines, hint token ID and colours are on the **Game HUD** obje
 ## Tangibles / TUIO
 - **TUIO 1.1 Session** object: TUIO 1.1, WebSocket, 10.0.0.20 (same as SampleScene). Change there if needed.
 - **Token IDs** come from **`Assets/StreamingAssets/tokens.json`** (read by `TokenConfig.cs` at start):
-  ring 1, lab 3, key 11, server 13, hand 15, hint 20.
+  ring (eye) 1, lab (X) 5, key 4, server (Y) 7, hand 6, hint 20.
   Change an `"id"` there, save, start the game – no Inspector or code changes. In a build the file is
   `<Game>_Data/StreamingAssets/tokens.json`. If the file is missing, the Inspector values are used.
 - **Tangible Input** logs every marker id that is placed on the table, so you can find which ids

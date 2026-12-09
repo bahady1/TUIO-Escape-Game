@@ -52,10 +52,10 @@ namespace EscapeRoom
         [Header("Simulation (keyboard / mouse, no table needed)")]
         public bool enableSimulation = true;
         // Overridden at start by StreamingAssets/tokens.json ("lab", "server", "ring", "hand", "hint").
-        public int leftSimulatedId = 3;
-        public int rightSimulatedId = 13;
+        public int leftSimulatedId = 5;
+        public int rightSimulatedId = 7;
         public int ringSimulatedId = 1;
-        public int handSimulatedId = 15;
+        public int handSimulatedId = 6;
         public int hintSimulatedId = 20;
         public float simulatedKeyStep = 30f;
         public float simulatedWheelStep = 20f;
